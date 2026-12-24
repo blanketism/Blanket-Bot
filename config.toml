@@ -1,0 +1,17 @@
+guild_id = 0
+
+owner_id = 178624944505094144
+
+forum = "errata"
+
+[[books]]
+tag = "Axler"
+numbering = "1B3"
+
+[[books]]
+tag = "Dummit & Foote"
+numbering = "1.2.3"
+
+[[books]]
+tag = "Folland"
+numbering = "1.2"

@@ -9,6 +9,7 @@ import sys
 import discord
 from discord import app_commands
 
+import ratelimits
 from config import ROOT, Config, load_config, load_token
 from db import Database
 from report import messages
@@ -23,6 +24,7 @@ class ErrataBot(discord.Client):
     def __init__(self, config: Config, db: Database):
         # Discord limits renaming and creating posts, sometimes for minutes. Fail instead of
         # waiting, because the lock would block everyone else's reports.
+        ratelimits.install()
         super().__init__(intents=discord.Intents.default(), max_ratelimit_timeout=30)
         self.config = config
         self.reporter = Reporter(self, config, db)

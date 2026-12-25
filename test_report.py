@@ -542,6 +542,18 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         channel.send.assert_not_called()
         self.assertIn("No forum named", i.edit_original_response.call_args.kwargs["content"])
 
+    async def test_rate_limit_only_refuses_when_nothing_is_left(self):
+        bot.ErrataBot(load_config(), self.db)  # installs the fix
+        limit = discord.http.Ratelimit(30)
+        limit.limit, limit.remaining = 5, 2
+        limit.reset_after = 300
+        limit.expires = limit._loop.time() + 300
+        await limit.acquire()
+        await limit.acquire()
+        self.assertEqual(limit.remaining, 0)
+        with self.assertRaises(discord.RateLimited):
+            await limit.acquire()
+
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)

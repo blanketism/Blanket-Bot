@@ -290,6 +290,21 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
             [t.name for t in self.forum.threads], ["Dummit & Foote 1.2.3", "Axler 2C17"]
         )
 
+    async def test_deleted_reports_stay_with_their_exercise(self):
+        await self.send("2C17", details="old")
+        [old] = self.db.reports("Axler", "2C17")
+        await self.reporter.message_deleted(old.message_id)
+        await self.send("2C17")
+        await self.edit_exercise("2C18")
+        [thread] = self.forum.threads
+        self.assertEqual(thread.name, "Axler 2C18")
+        self.assertEqual(self.db.post(self.db.report(old.id).post_id).exercise, "2C17")
+        # The old exercise must not lead to the renamed post.
+        self.assertIsNone(self.db.thread_id("Axler", "2C17"))
+        await self.send("2C17", who=2)
+        self.assertEqual([t.name for t in self.forum.threads], ["Axler 2C18", "Axler 2C17"])
+        self.assertEqual(len(self.db.reports("Axler", "2C17")), 1)
+
     async def test_rename_onto_an_exercise_whose_post_was_deleted(self):
         await self.send("2C18", who=2)
         self.forum.threads[0] = FakeThread(99, "something else", [])

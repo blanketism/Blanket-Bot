@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS posts (
     id        INTEGER PRIMARY KEY,
     book      TEXT NOT NULL,
     exercise  TEXT NOT NULL,
-    thread_id INTEGER NOT NULL,
+    thread_id INTEGER NOT NULL,                             -- 0 if it only has deleted reports
     UNIQUE (book, exercise)
 );
 CREATE TABLE IF NOT EXISTS reports (
@@ -76,7 +76,7 @@ class Database:
         row = self.conn.execute(
             "SELECT thread_id FROM posts WHERE book = ? AND exercise = ?", (book, exercise)
         ).fetchone()
-        return row["thread_id"] if row else None
+        return row["thread_id"] or None if row else None
 
     def reports(self, book: str, exercise: str) -> list[Report]:
         rows = self.conn.execute(
@@ -170,11 +170,19 @@ class Database:
             )
 
     def rename_post(self, post: Post, book: str, exercise: str) -> None:
-        """Give a post and its reports to another exercise."""
+        """Give a post and its reports to another exercise. Deleted reports stay behind."""
         with self.conn:
             new_id = self.save_post(book, exercise, post.thread_id)
-            self.conn.execute("UPDATE reports SET post_id = ? WHERE post_id = ?", (new_id, post.id))
-            self.conn.execute("DELETE FROM posts WHERE id = ?", (post.id,))
+            self.conn.execute(
+                "UPDATE reports SET post_id = ? WHERE post_id = ? AND status != 'deleted'",
+                (new_id, post.id),
+            )
+            # Reports need a post, so the old one is only removed if nothing stayed behind.
+            self.conn.execute("UPDATE posts SET thread_id = 0 WHERE id = ?", (post.id,))
+            self.conn.execute(
+                "DELETE FROM posts WHERE id = ? AND id NOT IN (SELECT post_id FROM reports)",
+                (post.id,),
+            )
 
     def move_report(
         self, report_id: int, *, book: str, exercise: str, thread_id: int, message_id: int

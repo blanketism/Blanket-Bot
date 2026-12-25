@@ -1,4 +1,4 @@
-"""creates a database, row per post and report"""
+"""The database: one row per post, report and edit."""
 
 import datetime as dt
 import sqlite3
@@ -24,7 +24,24 @@ CREATE TABLE IF NOT EXISTS reports (
     status        TEXT NOT NULL DEFAULT 'open',             -- open, resolved, rejected
     created_at    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS edits (
+    id          INTEGER PRIMARY KEY,
+    report_id   INTEGER NOT NULL REFERENCES reports (id),
+    old_kind    TEXT NOT NULL,
+    old_details TEXT NOT NULL,
+    editor_id   INTEGER NOT NULL,
+    edited_at   TEXT NOT NULL
+);
 """
+
+
+@dataclass
+class Post:
+    id: int
+    book: str
+    exercise: str
+    thread_id: int
+
 
 @dataclass
 class Report:
@@ -37,6 +54,10 @@ class Report:
     reporter_name: str
     status: str
     created_at: str
+
+
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
 class Database:
@@ -63,6 +84,20 @@ class Database:
         )
         return [Report(**row) for row in rows]
 
+    def post(self, post_id: int) -> Post:
+        row = self.conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+        return Post(**row)
+
+    def report(self, report_id: int) -> Report | None:
+        row = self.conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+        return Report(**row) if row else None
+
+    def report_at(self, message_id: int) -> Report | None:
+        row = self.conn.execute(
+            "SELECT * FROM reports WHERE message_id = ?", (message_id,)
+        ).fetchone()
+        return Report(**row) if row else None
+
     def add_report(
         self,
         *,
@@ -76,7 +111,6 @@ class Database:
         reporter_name: str,
     ) -> int:
         """Save a report, and its post if the exercise is new. Returns the report's id."""
-        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         with self.conn:
             # A deleted post is replaced by a new one, so the thread can change.
             self.conn.execute(
@@ -88,7 +122,20 @@ class Database:
                 "INSERT INTO reports"
                 " (post_id, message_id, kind, details, reporter_id, reporter_name, created_at)"
                 " SELECT id, ?, ?, ?, ?, ?, ? FROM posts WHERE book = ? AND exercise = ?",
-                (message_id, kind, details, reporter_id, reporter_name, now, book, exercise),
+                (message_id, kind, details, reporter_id, reporter_name, now(), book, exercise),
             )
         assert cursor.lastrowid is not None  # always set after an insert
         return cursor.lastrowid
+
+    def edit_report(self, report_id: int, *, kind: str, details: str, editor_id: int) -> None:
+        """Change a report, keeping the old version in edits."""
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO edits (report_id, old_kind, old_details, editor_id, edited_at)"
+                " SELECT id, kind, details, ?, ? FROM reports WHERE id = ?",
+                (editor_id, now(), report_id),
+            )
+            self.conn.execute(
+                "UPDATE reports SET kind = ?, details = ? WHERE id = ?",
+                (kind, details, report_id),
+            )

@@ -50,6 +50,7 @@ class ErrataBot(discord.Client):
         await self.tree.sync(guild=guild)
         for problem in self.problems(guild):
             log.warning(problem)
+        self.reporter.guild = guild
         await update_buttons(self.reporter)
         self.catch_up.start()
         log.info("Ready as %s in %s", self.user, guild.name)
@@ -84,6 +85,8 @@ class ErrataBot(discord.Client):
         found = []
         if not self.config.owner_id:
             found.append("Set owner_id in config.toml: nobody can run /setup yet.")
+        if not any(c.name.lower() == self.config.todo.lower() for c in guild.text_channels):
+            found.append(f"No text channel named #{self.config.todo} that the bot can see.")
         try:
             forum = self.reporter.forum(guild)
         except RuntimeError as e:

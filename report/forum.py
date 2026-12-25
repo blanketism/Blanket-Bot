@@ -1,4 +1,6 @@
-"""Everything done in the forum: posting, editing, moving, resolving and deleting reports."""
+"""Everything done in the forum: posting, editing, moving, resolving and deleting reports.
+Also keeps the to-do channel up to date.
+"""
 
 import asyncio
 import logging
@@ -9,7 +11,7 @@ import discord
 from config import Config
 from db import Database, Post, Report
 from report import messages
-from report.messages import Draft, report_embed, result_text
+from report.messages import Draft, report_embed, result_text, todo_message
 
 log = logging.getLogger("errata")
 
@@ -23,6 +25,7 @@ class Reporter:
         self.db = db
         # One report at a time, so two people can't create the same post at once.
         self.lock = asyncio.Lock()
+        self.guild: discord.Guild | None = None  # set once the bot has connected
         self.outdated: set[int] = set()  # posts whose tags couldn't be updated yet
 
     def forum(self, guild: discord.Guild) -> discord.ForumChannel:
@@ -81,6 +84,7 @@ class Reporter:
             reporter_id=user.id,
             reporter_name=user.display_name,
         )
+        await self.update_todo()
         return report_id, message.jump_url
 
     async def edit(
@@ -104,6 +108,7 @@ class Reporter:
             )
             if moving:
                 self.db.rename_post(post, draft.book, draft.exercise)
+            await self.update_todo(report.id)
             return await self.change_message(post, report.message_id, embed=embed, view=view)
 
         thread, message = await self.send(
@@ -117,6 +122,7 @@ class Reporter:
             thread_id=thread.id,
             message_id=message.id,
         )
+        await self.update_todo(report.id)
         text = messages.moved_text(draft.title, message.jump_url)
         try:
             await self.change_message(post, report.message_id, content=text, embed=None, view=None)
@@ -139,6 +145,7 @@ class Reporter:
         if status not in ("open", report.status) and report.reporter_id != self.config.owner_id:
             await self.notify(post, report, status, note)
         await self.update_post(post)
+        await self.update_todo(report.id)
 
     async def notify(self, post: Post, report: Report, status: str, note: str) -> None:
         """Reply to a report with its result, and ping the reporter."""
@@ -241,6 +248,46 @@ class Reporter:
             return
         self.outdated.discard(post.id)
 
+    def todo_channel(self) -> discord.TextChannel | None:
+        for channel in self.guild.text_channels if self.guild else ():
+            if channel.name.lower() == self.config.todo.lower():
+                return channel
+        return None
+
+    async def update_todo(self, changed: int | None = None) -> None:
+        """Add or remove to-do entries as needed, and rewrite the changed report's entry."""
+        channel = self.todo_channel()
+        if channel is None:  # the bot warns about this at startup
+            return
+        for report in self.db.todo_reports():
+            wanted = report.status == "open"
+            listed = report.todo_id is not None
+            if wanted == listed and report.id != changed:
+                continue
+            try:
+                await self.update_entry(channel, report, wanted)
+            except Exception as e:
+                log.warning("Couldn't update the to-do entry of report %s: %s", report.id, e)
+
+    async def update_entry(
+        self, channel: discord.TextChannel, report: Report, wanted: bool
+    ) -> None:
+        text, embed = todo_message(self.db.post(report.post_id), report, channel.guild.id)
+        if report.todo_id is not None:
+            entry = channel.get_partial_message(report.todo_id)
+            try:
+                if wanted:
+                    await entry.edit(content=text, embed=embed)
+                    return
+                await entry.delete()
+            except discord.NotFound:
+                pass  # deleted by hand
+        new_id = None
+        if wanted:
+            mentions = discord.AllowedMentions.none()
+            new_id = (await channel.send(text, embed=embed, allowed_mentions=mentions)).id
+        self.db.set_todo(report.id, new_id)
+
     async def catch_up(self) -> None:
         """Retry what failed."""
         async with self.lock:
@@ -250,6 +297,7 @@ class Reporter:
                     self.outdated.discard(post_id)
                 else:
                     await self.update_post(post)
+            await self.update_todo()
 
     async def message_deleted(self, message_id: int) -> None:
         """Handle a message deleted by hand, which may not be a report."""
@@ -258,8 +306,10 @@ class Reporter:
             if report is not None and report.status != "deleted":
                 self.db.delete_report(report.id)
                 await self.update_post(self.db.post(report.post_id))
+                await self.update_todo()
 
     async def post_deleted(self, thread_id: int) -> None:
         """Handle a forum post deleted by hand."""
         async with self.lock:
             self.db.delete_reports_in(thread_id)
+            await self.update_todo()

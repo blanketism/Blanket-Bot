@@ -70,6 +70,40 @@ class FakeForum:
         return thread, NS(id=thread.id * 100, jump_url=thread.jump_url)
 
 
+class FakeTodo:
+    """The to-do channel: entries holds what's listed now."""
+
+    name = "errata-todo"
+    guild = NS(id=7)
+
+    def __init__(self):
+        self.entries = {}
+        self.next_id = 1
+
+    async def send(self, content, **kwargs):
+        self.next_id += 1
+        self.entries[self.next_id] = {"content": content, **kwargs}
+        return NS(id=self.next_id)
+
+    def get_partial_message(self, id):
+        def check():
+            if id not in self.entries:
+                raise discord.NotFound(NS(status=404, reason="gone"), "gone")
+
+        async def edit(**changes):
+            check()
+            self.entries[id] = changes
+
+        async def delete():
+            check()
+            del self.entries[id]
+
+        return NS(edit=edit, delete=delete)
+
+    def texts(self):
+        return [e["content"] for e in self.entries.values()]
+
+
 class Tag:
     def __init__(self, name):
         self.name = name
@@ -99,8 +133,10 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.db = Database(":memory:")
         self.addCleanup(self.db.close)
         self.forum = FakeForum()
-        self.guild = NS(forums=[self.forum])
+        self.todo = FakeTodo()
+        self.guild = NS(forums=[self.forum], text_channels=[self.todo])
         self.reporter = Reporter(NS(fetch_channel=self.fetch), load_config(), self.db)
+        self.reporter.guild = self.guild
 
     async def fetch(self, id):
         for t in self.forum.threads:
@@ -542,7 +578,10 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         client = bot.ErrataBot(load_config(), self.db)
         await client.setup_hook()
         self.forum.available_tags = [t for t in self.forum.available_tags if t.name != "Open"]
-        self.assertIn("#errata has no tag 'Open'.", client.problems(self.guild))
+        self.guild.text_channels = []
+        problems = client.problems(self.guild)
+        self.assertIn("#errata has no tag 'Open'.", problems)
+        self.assertIn("No text channel named #errata-todo that the bot can see.", problems)
 
     async def run_setup(self, channel, who=None):
         client = bot.ErrataBot(load_config(), self.db)
@@ -739,6 +778,32 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
 
+    # The to-do channel
+
+    async def test_reports_are_listed_until_resolved(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        [text] = self.todo.texts()
+        link = f"https://discord.com/channels/7/{self.forum.threads[0].id}/{report.message_id}"
+        self.assertEqual(text, f"**[Axler 2C17]({link})**: Typos/Stylistic from user1")
+        await self.edit_exercise("2C18")
+        [text] = self.todo.texts()
+        self.assertIn("[Axler 2C18]", text)
+        await self.resolve(report, "accepted")
+        self.assertEqual(self.todo.texts(), [])
+        await self.resolve(report, "open")
+        self.assertEqual(len(self.todo.texts()), 1)
+        await self.reporter.message_deleted(report.message_id)
+        self.assertEqual(self.todo.texts(), [])
+
+    async def test_todo_problems_do_not_fail_a_report(self):
+        real, self.todo.send = self.todo.send, AsyncMock(side_effect=discord.RateLimited(500))
+        await self.send("2C17")
+        self.assertEqual(len(self.db.reports("Axler", "2C17")), 1)
+        self.todo.send = real
+        await self.reporter.catch_up()
+        self.assertEqual(len(self.todo.texts()), 1)
+
     async def test_resolve_form_fits_discords_limits(self):
         await self.send("2C17")
         [report] = self.db.reports("Axler", "2C17")
@@ -779,7 +844,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
                 db = Database(path)
                 report = db.report(1)
                 db.close()
-                self.assertEqual(report.note, "")
+                self.assertEqual((report.note, report.todo_id), ("", None))
 
 
 if __name__ == "__main__":

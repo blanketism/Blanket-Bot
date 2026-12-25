@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import discord
 
 from config import Book
-from db import Report
+from db import Post, Report
 
 # Buttons
 REPORT = "Report Error"
@@ -146,6 +146,14 @@ def result_text(reporter_id: int, kind: str, status: str, note: str) -> str:
     if status == "rejected":  # the post may be locked, so they can't just reply
         text += f"\n-# Have more to add? Press {REPORT} again for this exercise."
     return text
+
+
+def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed]:
+    """A report's entry in the to-do channel."""
+    link = f"https://discord.com/channels/{guild_id}/{post.thread_id}/{report.message_id}"
+    name = discord.utils.escape_markdown(report.reporter_name)
+    text = f"**[{post.book} {post.exercise}]({link})**: {KINDS[report.kind][0]} from {name}"
+    return text, discord.Embed(description=shorten(report.details, 250))
 
 
 def own_embed(details: str) -> discord.Embed:

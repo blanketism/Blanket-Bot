@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS reports (
     reporter_name TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'open',             -- open, accepted, rejected, deleted
     created_at    TEXT NOT NULL,
-    note          TEXT NOT NULL DEFAULT ''                  -- blanket's note on the result
+    note          TEXT NOT NULL DEFAULT '',                 -- blanket's note on the result
+    todo_id       INTEGER                                   -- its message in the to-do channel
 );
 CREATE TABLE IF NOT EXISTS edits (
     id           INTEGER PRIMARY KEY,
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS edits (
 # Columns added later, for databases that don't have them yet.
 NEW_COLUMNS = {
     "note": "TEXT NOT NULL DEFAULT ''",
+    "todo_id": "INTEGER",
 }
 
 
@@ -63,6 +65,7 @@ class Report:
     status: str
     created_at: str
     note: str
+    todo_id: int | None
 
 
 def now() -> str:
@@ -119,6 +122,13 @@ class Database:
 
     def all_reports(self) -> list[Report]:
         rows = self.conn.execute("SELECT * FROM reports WHERE status != 'deleted' ORDER BY id")
+        return [Report(**row) for row in rows]
+
+    def todo_reports(self) -> list[Report]:
+        """Reports that belong in the to-do channel, or are still listed there."""
+        rows = self.conn.execute(
+            "SELECT * FROM reports WHERE status = 'open' OR todo_id IS NOT NULL ORDER BY id"
+        )
         return [Report(**row) for row in rows]
 
     def buttons_version(self) -> int:
@@ -190,6 +200,10 @@ class Database:
                 "UPDATE reports SET status = ?, note = ? WHERE id = ?",
                 (status, note, report_id),
             )
+
+    def set_todo(self, report_id: int, todo_id: int | None) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE reports SET todo_id = ? WHERE id = ?", (todo_id, report_id))
 
     def delete_report(self, report_id: int) -> None:
         """Mark a report as deleted. Its text is kept, but it no longer counts."""

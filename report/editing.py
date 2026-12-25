@@ -21,7 +21,7 @@ if TYPE_CHECKING:  # forum.py imports this file
 log = logging.getLogger("errata")
 
 # Add 1 when the buttons on reports change, so update_buttons runs again.
-BUTTONS_VERSION = 2
+BUTTONS_VERSION = 3
 
 
 def editable_fields(report: Report, user_id: int, owner_id: int) -> set[str]:
@@ -110,6 +110,8 @@ class ReportView(discord.ui.View):
     """The buttons on a public report.
 
     Ready for review goes away once it's ready. A finished report only has Change result.
+    A listed report links to its to-do entry. Everyone sees that button, but only people who
+    can see the to-do channel can use it.
     """
 
     def __init__(
@@ -118,6 +120,7 @@ class ReportView(discord.ui.View):
         *,
         ready: bool,
         finished: bool = False,
+        todo_link: str | None = None,
     ):
         super().__init__(timeout=None)
         self.reporter = reporter
@@ -126,6 +129,8 @@ class ReportView(discord.ui.View):
         if finished:
             self.remove_item(self.edit)
             self.resolve.label = messages.CHANGE_RESULT
+        elif todo_link is not None:
+            self.add_item(discord.ui.Button(label=messages.TODO, url=todo_link))
 
     def find_report(self, interaction: discord.Interaction) -> Report | None:
         assert interaction.message is not None
@@ -156,8 +161,32 @@ class ReportView(discord.ui.View):
         await explain_failure(interaction, error, problem=messages.BUTTON_FAILED)
 
 
+class TodoView(discord.ui.View):
+    """The Resolve button on a to-do entry."""
+
+    def __init__(self, reporter: Reporter):
+        super().__init__(timeout=None)
+        self.reporter = reporter
+
+    # Don't change custom_id: entries already posted use it.
+    @discord.ui.button(
+        label=messages.RESOLVE,
+        style=discord.ButtonStyle.secondary,
+        custom_id="errata:todo:resolve",
+    )
+    async def resolve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        assert interaction.message is not None
+        report = self.reporter.db.report_listed_at(interaction.message.id)
+        await open_resolve_form(self.reporter, interaction, report)
+
+    async def on_error(
+        self, interaction: discord.Interaction, error: Exception, _: discord.ui.Item
+    ) -> None:
+        await explain_failure(interaction, error, problem=messages.BUTTON_FAILED)
+
+
 async def update_buttons(reporter: Reporter) -> None:
-    """Give older reports the current buttons, until that has worked once."""
+    """Give older reports and to-do entries the current buttons, until that has worked once."""
     if reporter.db.buttons_version() >= BUTTONS_VERSION:
         return
     failed = False
@@ -169,6 +198,9 @@ async def update_buttons(reporter: Reporter) -> None:
                     report.message_id,
                     view=reporter.report_view(report),
                 )
+                channel = reporter.todo_channel()
+                if channel is not None and report.todo_id is not None:
+                    await reporter.update_entry(channel, report, report.status == "open")
             except discord.NotFound:
                 pass  # deleted by hand
             except Exception as e:

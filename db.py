@@ -127,6 +127,11 @@ class Database:
         rows = self.conn.execute("SELECT * FROM reports WHERE status != 'deleted' ORDER BY id")
         return [Report(**row) for row in rows]
 
+    def report_listed_at(self, todo_id: int) -> Report | None:
+        """The report whose to-do entry is this message."""
+        row = self.conn.execute("SELECT * FROM reports WHERE todo_id = ?", (todo_id,)).fetchone()
+        return Report(**row) if row else None
+
     def todo_reports(self) -> list[Report]:
         """Reports that belong in the to-do channel, or are still listed there."""
         rows = self.conn.execute(

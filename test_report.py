@@ -18,6 +18,7 @@ from report.editing import (
     EditForm,
     PrivateEditButton,
     ReportView,
+    TodoView,
     editable_fields,
     update_buttons,
 )
@@ -36,7 +37,7 @@ class FakeThread:
 
     def get_partial_message(self, id):
         async def edit(**changes):
-            self.messages[id] = changes
+            self.messages.setdefault(id, {}).update(changes)
 
         return NS(edit=edit, jump_url=self.jump_url)
 
@@ -99,7 +100,7 @@ class FakeTodo:
             check()
             del self.entries[id]
 
-        return NS(edit=edit, delete=delete)
+        return NS(edit=edit, delete=delete, jump_url=f"https://discord.test/todo/{id}")
 
     def texts(self):
         return [e["content"] for e in self.entries.values()]
@@ -149,6 +150,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
     async def send(self, exercise, who=1, details="wrong sign", book="Axler", kind="typo"):
         i = interaction(self.guild, user(who))
         await submit(self.reporter, i, Draft(book, exercise, kind, details))
+        for thread in self.forum.threads:
+            thread.messages.clear()  # only later changes matter
         return i
 
     async def test_new_exercise_gets_a_tagged_post(self):
@@ -708,17 +711,14 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.send("2C17")
         [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
 
-        def buttons():
-            return [b.label for b in thread.messages[report.message_id]["view"].children]
-
         for status in ("accepted", "rejected"):
             await self.resolve(report, status)
-            self.assertEqual(buttons(), ["Change result"])
+            self.assertEqual(self.buttons(report), ["Change result"])
         thread.messages.clear()
         await update_buttons(self.reporter)
-        self.assertEqual(buttons(), ["Change result"])
+        self.assertEqual(self.buttons(report), ["Change result"])
         await self.resolve(report, "open")
-        self.assertEqual(buttons(), ["Edit", "Resolve"])
+        self.assertEqual(self.buttons(report), ["Edit", "Resolve", "To-do"])
 
     async def test_only_the_owner_can_resolve(self):
         await self.send("2C17")
@@ -785,6 +785,62 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await ReportView(self.reporter, ready=False).mark_ready.callback(i)
         return i
 
+    def buttons(self, report):
+        """The buttons a report was last given."""
+        [view] = [
+            t.messages[report.message_id]["view"]
+            for t in self.forum.threads
+            if report.message_id in t.messages
+        ]
+        return [b.label for b in view.children]
+
+    async def press_entry(self, who):
+        """Press Resolve on the only to-do entry."""
+        [todo_id] = self.todo.entries
+        i = interaction(self.guild, user(who))
+        i.message = NS(id=todo_id)
+        await TodoView(self.reporter).resolve.callback(i)
+        return i
+
+    async def test_resolving_from_the_todo_list(self):
+        await self.send("2C17")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+        stranger = await self.press_entry(who=1)
+        stranger.response.send_modal.assert_not_called()
+        owner = self.reporter.config.owner_id
+        form = (await self.press_entry(owner)).response.send_modal.call_args.args[0]
+        form.result._values, form.note._value = ["accepted"], ""
+        await form.on_submit(interaction(self.guild, user(owner)))
+        self.assertEqual(self.db.report(report.id).status, "accepted")
+        self.assertEqual((self.todo.entries, thread.locked, thread.sent), ({}, True, 1))
+        self.assertEqual(self.buttons(report), ["Change result"])
+
+    async def test_reports_link_to_their_entry(self):
+        await submit(
+            self.reporter,
+            interaction(self.guild, user(1)),
+            Draft("Axler", "2C17", "typo", "wrong sign"),
+        )
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+
+        def link():
+            return thread.messages[report.message_id]["view"].children[-1].url
+
+        [todo_id] = self.todo.entries
+        self.assertEqual(link(), f"https://discord.test/todo/{todo_id}")
+        # An entry deleted by hand is posted again when the report changes.
+        self.todo.entries.clear()
+        await self.edit_exercise("2C18")
+        [new_id] = self.todo.entries
+        self.assertNotEqual(new_id, todo_id)
+        self.assertEqual(link(), f"https://discord.test/todo/{new_id}")
+
+    async def test_failed_link_keeps_the_entry(self):
+        self.reporter.change_message = AsyncMock(side_effect=discord.RateLimited(500))
+        await self.send("2C17")
+        await self.reporter.catch_up()
+        self.assertEqual(len(self.todo.entries), 1)
+
     async def test_typos_are_listed_until_resolved(self):
         await self.send("2C17")
         [report] = self.db.reports("Axler", "2C17")
@@ -812,7 +868,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.todo.texts()), 1)
         changes = self.forum.threads[0].messages[report.message_id]
         self.assertEqual(changes["embed"].footer.text, "Ready for review")
-        self.assertEqual([b.label for b in changes["view"].children], ["Edit", "Resolve"])
+        self.assertEqual(self.buttons(report), ["Edit", "Resolve", "To-do"])
 
     async def test_forgotten_reports_are_listed_after_a_day(self):
         await self.send("2C17", kind="logic")
@@ -826,6 +882,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.press_ready(report)
         [entry] = self.todo.entries.values()
         self.assertIsNone(entry["embed"].footer.text)
+        self.assertEqual(self.buttons(report), ["Edit", "Resolve", "To-do"])
 
     async def test_changing_the_type_to_a_typo_makes_it_ready(self):
         await self.send("2C17", kind="logic")
@@ -860,8 +917,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [report] = self.db.reports("Axler", "2C17")
         await update_buttons(self.reporter)
         messages = self.forum.threads[0].messages
-        labels = [b.label for b in messages[report.message_id]["view"].children]
-        self.assertEqual(labels, ["Edit", "Resolve"])
+        self.assertEqual(self.buttons(report), ["Edit", "Resolve", "To-do"])
+        [entry] = self.todo.entries.values()
+        self.assertIsInstance(entry["view"], TodoView)
         messages.clear()
         await update_buttons(self.reporter)
         self.assertEqual(messages, {})

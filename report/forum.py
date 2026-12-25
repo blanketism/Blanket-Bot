@@ -13,7 +13,7 @@ import discord
 from config import Config
 from db import Database, Post, Report
 from report import messages
-from report.editing import ReportView
+from report.editing import ReportView, TodoView
 from report.messages import Draft, needs_ready_button, report_embed, result_text, todo_message
 
 log = logging.getLogger("errata")
@@ -116,7 +116,7 @@ class Reporter:
             if moving:
                 self.db.rename_post(post, draft.book, draft.exercise)
             link = await self.change_message(post, report.message_id, embed=embed, view=view)
-            await self.update_todo(report.id)
+            await self.update_todo(report.id)  # last, since it can add a button to the report
             return link
 
         thread, message = await self.send(
@@ -276,7 +276,11 @@ class Reporter:
 
     def report_view(self, report: Report) -> ReportView:
         """The buttons a report should have now."""
-        return ReportView(self, ready=report.ready, finished=report.status != "open")
+        channel, link = self.todo_channel(), None
+        if channel is not None and report.todo_id is not None:
+            link = channel.get_partial_message(report.todo_id).jump_url
+        finished = report.status != "open"
+        return ReportView(self, ready=report.ready, finished=finished, todo_link=link)
 
     async def update_todo(self, changed: int | None = None) -> None:
         """Add or remove to-do entries as needed, and rewrite the changed report's entry."""
@@ -302,7 +306,7 @@ class Reporter:
             entry = channel.get_partial_message(report.todo_id)
             try:
                 if wanted:
-                    await entry.edit(content=text, embed=embed)
+                    await entry.edit(content=text, embed=embed, view=TodoView(self))
                     return
                 await entry.delete()
             except discord.NotFound:
@@ -310,8 +314,22 @@ class Reporter:
         new_id = None
         if wanted:
             mentions = discord.AllowedMentions.none()
-            new_id = (await channel.send(text, embed=embed, allowed_mentions=mentions)).id
+            entry = await channel.send(
+                text, embed=embed, view=TodoView(self), allowed_mentions=mentions
+            )
+            new_id = entry.id
         self.db.set_todo(report.id, new_id)
+        if new_id is not None:
+            await self.link_entry(dataclasses.replace(report, todo_id=new_id))
+
+    async def link_entry(self, report: Report) -> None:
+        """Add the button that links a report to its new to-do entry."""
+        try:
+            await self.change_message(
+                self.db.post(report.post_id), report.message_id, view=self.report_view(report)
+            )
+        except Exception as e:
+            log.warning("Couldn't link report %s to its to-do entry: %s", report.id, e)
 
     async def catch_up(self) -> None:
         """Retry what failed, and list reports that have waited a day."""

@@ -104,10 +104,10 @@ class EditView(discord.ui.View):
     async def edit(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         assert interaction.message is not None
         report = self.reporter.db.report_at(interaction.message.id)
-        await open_form(self.reporter, interaction, report)
+        await open_edit_form(self.reporter, interaction, report)
 
 
-async def open_form(
+async def open_edit_form(
     reporter: Reporter,
     interaction: discord.Interaction,
     report: Report | None,
@@ -128,7 +128,7 @@ class RetryEditView(discord.ui.View):
     @discord.ui.button(label="Try again", style=discord.ButtonStyle.primary)
     async def again(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         report = self.reporter.db.report(self.report_id)
-        await open_form(self.reporter, interaction, report, self.draft)
+        await open_edit_form(self.reporter, interaction, report, self.draft)
 
 
 # Don't change the template: buttons already posted use it.
@@ -158,7 +158,7 @@ class PrivateEditButton(
 
     async def callback(self, interaction: discord.Interaction) -> None:
         reporter: Reporter = interaction.client.reporter  # type: ignore[attr-defined]
-        await open_form(reporter, interaction, reporter.db.report(self.report_id))
+        await open_edit_form(reporter, interaction, reporter.db.report(self.report_id))
 
 
 async def confirm(

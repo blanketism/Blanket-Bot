@@ -1,4 +1,4 @@
-"""find exercise IDs in free text according to different numbering styles."""
+"""Find exercise IDs in free text according to different numbering styles."""
 
 import re
 

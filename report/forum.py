@@ -35,26 +35,26 @@ class Reporter:
                 return thread
         return None
 
-    async def fetch(self, thread_id: int) -> discord.Thread:
+    async def fetch_thread(self, thread_id: int) -> discord.Thread:
         return cast(discord.Thread, await self.client.fetch_channel(thread_id))
 
-    async def post_for(self, forum: discord.ForumChannel, draft: Draft) -> discord.Thread | None:
+    async def find_post(self, forum: discord.ForumChannel, draft: Draft) -> discord.Thread | None:
         thread_id = self.db.thread_id(draft.book, draft.exercise)
         if thread_id is not None:
             try:
-                return await self.fetch(thread_id)
+                return await self.fetch_thread(thread_id)
             except discord.NotFound:
                 pass
         # blanket can also make posts by hand, which the database doesn't know about.
         return await self.find_thread(forum, draft.title)
 
-    async def existing(
+    async def find_existing(
         self, guild: discord.Guild, draft: Draft
     ) -> tuple[discord.Thread | None, list[Report]]:
         reports = self.db.reports(draft.book, draft.exercise)
         if not reports:
             return None, []
-        thread = await self.post_for(self.forum(guild), draft)
+        thread = await self.find_post(self.forum(guild), draft)
         return (thread, reports) if thread else (None, [])
 
     # Hold self.lock while calling add or edit.
@@ -120,7 +120,7 @@ class Reporter:
     ) -> tuple[discord.Thread, discord.Message]:
         """Post a report on Discord without saving it."""
         forum = self.forum(guild)
-        thread = await self.post_for(forum, draft)
+        thread = await self.find_post(forum, draft)
         content = f"Reported by <@{reporter_id}>"
         embed = report_embed(draft)
         mentions = discord.AllowedMentions(users=[discord.Object(reporter_id)])
@@ -149,10 +149,10 @@ class Reporter:
         forum = self.forum(guild)
         if len(self.db.reports(post.book, post.exercise)) > 1:
             return False
-        other = await self.post_for(forum, draft)
+        other = await self.find_post(forum, draft)
         if other is not None and other.id != post.thread_id:
             return False
-        thread = await self.fetch(post.thread_id)
+        thread = await self.fetch_thread(post.thread_id)
         books = {post.book.lower(), draft.book.lower()}
         tags = [t for t in thread.applied_tags if t.name.lower() not in books]
         tags += [t for t in forum.available_tags if t.name.lower() == draft.book.lower()]
@@ -161,7 +161,7 @@ class Reporter:
 
     async def change_message(self, post: Post, message_id: int, **changes: Any) -> str:
         """Edit a message in a post. Returns the message's link."""
-        thread = await self.fetch(post.thread_id)
+        thread = await self.fetch_thread(post.thread_id)
         if thread.archived:  # messages in archived posts can't be edited
             await thread.edit(archived=False)
         message = thread.get_partial_message(message_id)
@@ -173,7 +173,7 @@ class Reporter:
         if self.db.reports(post.book, post.exercise):
             return
         try:
-            thread = await self.fetch(post.thread_id)
+            thread = await self.fetch_thread(post.thread_id)
         except discord.NotFound:
             return  # deleted by hand
         tags = [t for t in thread.applied_tags if t.name.lower() != "open"]

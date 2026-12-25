@@ -29,13 +29,15 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
     draft.exercise = exercise
 
     await interaction.response.defer(ephemeral=True, thinking=True)
+    posted = None
     async with reporter.lock:
-        thread, reports = await reporter.existing(guild, draft)
+        thread, reports = await reporter.find_existing(guild, draft)
         if thread is None:
             posted = await reporter.add(guild, interaction.user, draft, EditView(reporter))
-    if thread is None:
+    if posted is not None:
         await confirm(interaction, draft, *posted)
         return
+    assert thread is not None
 
     await interaction.edit_original_response(
         content=existing_text(draft, thread, reports),

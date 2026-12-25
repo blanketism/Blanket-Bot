@@ -12,8 +12,7 @@ KINDS = {
     "logic": ("Logical Error", "the reasoning has a flaw or gap that invalidates it"),
     "alternative": ("Alternative Proof", "different approach that can use ideas outside the scope"),
 }
-# 5 keeps the private reply short
-SHOWN_REPORTS = 5
+SHOWN_REPORTS = 5  # keeps the private reply short
 
 
 @dataclass

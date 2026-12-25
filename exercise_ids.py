@@ -2,6 +2,7 @@
 
 import re
 
+# These stop 1.2 from matching inside 1.2.3.
 _START = r"(?<![\d.])"
 
 _END = r"(?!\.?\d)"
@@ -15,6 +16,8 @@ _PATTERNS = {
     ),
     "1.2": re.compile(_START + r"(\d{1,2})\s*(?:\.|#|\s#)\s*(\d{1,3})" + _END),
 }
+
+NUMBERINGS = tuple(_PATTERNS)
 
 
 def _normalize(numbering: str, groups: tuple[str, ...]) -> str:

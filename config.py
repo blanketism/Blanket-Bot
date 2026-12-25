@@ -6,11 +6,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from exercise_ids import _PATTERNS
+from exercise_ids import NUMBERINGS
 
 ROOT = Path(__file__).parent
-
-NUMBERINGS = tuple(_PATTERNS)
 
 
 @dataclass(frozen=True)

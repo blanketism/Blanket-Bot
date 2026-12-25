@@ -13,7 +13,7 @@ from config import ROOT, Config, load_config, load_token
 from db import Database
 from report.editing import EditView, PrivateEditButton
 from report.form import PanelView
-from report.posting import STATUS_TAGS, Reporter
+from report.forum import STATUS_TAGS, Reporter
 
 log = logging.getLogger("errata")
 
@@ -26,7 +26,9 @@ PANEL_TEXT = (
 
 class ErrataBot(discord.Client):
     def __init__(self, config: Config, db: Database):
-        super().__init__(intents=discord.Intents.default())
+        # Discord limits renaming and creating posts, sometimes for minutes. Fail instead of
+        # waiting, because the lock would block everyone else's reports.
+        super().__init__(intents=discord.Intents.default(), max_ratelimit_timeout=30)
         self.config = config
         self.reporter = Reporter(self, config, db)
         self.tree = app_commands.CommandTree(self)
@@ -51,6 +53,18 @@ class ErrataBot(discord.Client):
         for problem in self.problems(guild):
             log.warning(problem)
         log.info("Ready as %s in %s", self.user, guild.name)
+
+    # These only arrive while the bot is running. If it misses a deleted post, save_post in db.py
+    # catches up when the exercise is next reported.
+    async def on_raw_message_delete(self, event: discord.RawMessageDeleteEvent) -> None:
+        await self.reporter.message_deleted(event.message_id)
+
+    async def on_raw_bulk_message_delete(self, event: discord.RawBulkMessageDeleteEvent) -> None:
+        for message_id in event.message_ids:
+            await self.reporter.message_deleted(message_id)
+
+    async def on_raw_thread_delete(self, event: discord.RawThreadDeleteEvent) -> None:
+        await self.reporter.post_deleted(event.thread_id)
 
     def pick_guild(self) -> discord.Guild | None:
         if self.config.guild_id:

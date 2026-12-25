@@ -12,8 +12,8 @@ from config import load_config
 from db import Database
 from report.editing import EditForm, EditView, PrivateEditButton, editable_fields
 from report.form import ExistingPostView, ReportForm, TryAgainView, submit
+from report.forum import Reporter
 from report.messages import Draft
-from report.posting import Reporter
 
 
 class FakeThread:
@@ -22,6 +22,13 @@ class FakeThread:
         self.archived = self.locked = False
         self.jump_url = f"https://discord.test/{id}"
         self.sent = 0
+        self.messages = {}  # what each message was last edited to
+
+    def get_partial_message(self, id):
+        async def edit(**changes):
+            self.messages[id] = changes
+
+        return NS(edit=edit, jump_url=self.jump_url)
 
     async def edit(self, **changes):
         for key, value in changes.items():
@@ -70,6 +77,8 @@ def interaction(guild, who):
         send_message=AsyncMock(), defer=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock()
     )
     i.edit_original_response = AsyncMock()
+    i.followup.send = AsyncMock()
+    i.response.is_done = lambda: i.response.defer.called or i.response.send_message.called
     return i
 
 
@@ -168,7 +177,10 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await EditView(self.reporter).edit.callback(i)
         return i
 
-    async def submit_edit(self, form, report, who, kind, details):
+    async def submit_edit(
+        self, form, report, who, kind, details, book="Axler", exercise="2C17"
+    ):
+        form.book._values, form.exercise._value = [book], exercise
         form.kind._values, form.details._value = [kind], details
         i = self.on_message(report, who)
         await form.on_submit(i)
@@ -179,8 +191,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [report] = self.db.reports("Axler", "2C17")
         form = (await self.press_edit(report, who=1)).response.send_modal.call_args.args[0]
         self.assertEqual(form.details.default, "wrong sign")
-        i = await self.submit_edit(form, report, 1, "logic", "wrong case")
-        embed = i.response.edit_message.call_args.kwargs["embed"]
+        await self.submit_edit(form, report, 1, "logic", "wrong case")
+        embed = self.forum.threads[0].messages[report.message_id]["embed"]
         self.assertEqual((embed.title, embed.description), ("Logical Error", "wrong case"))
         [report] = self.db.reports("Axler", "2C17")
         self.assertEqual((report.kind, report.details), ("logic", "wrong case"))
@@ -197,21 +209,14 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await button.callback(press)
         form = press.response.send_modal.call_args.args[0]
 
-        public = NS(edit=AsyncMock(), jump_url="https://discord.test/public")
-        channel = MagicMock()
-        channel.get_partial_message.return_value = public
-        self.reporter.client.get_partial_messageable = MagicMock(return_value=channel)
+        form.book._values, form.exercise._value = ["Axler"], "2C17"
         form.kind._values, form.details._value = ["logic"], "wrong case"
         i = interaction(self.guild, user(1))
         i.message = NS(id=555)  # the private message
         await form.on_submit(i)
 
-        opened = self.reporter.client.get_partial_messageable.call_args.args
-        self.assertEqual(opened, (self.forum.threads[0].id,))
-        channel.get_partial_message.assert_called_once_with(report.message_id)
-        embed = public.edit.call_args.kwargs["embed"]
+        embed = self.forum.threads[0].messages[report.message_id]["embed"]
         self.assertEqual((embed.title, embed.description), ("Logical Error", "wrong case"))
-        i.response.edit_message.assert_not_called()
         self.assertIn("Logical Error", i.edit_original_response.call_args.kwargs["content"])
         saved = self.db.report(report.id)
         self.assertEqual((saved.kind, saved.details), ("logic", "wrong case"))
@@ -221,15 +226,18 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [report] = self.db.reports("Axler", "2C17")
         form = EditForm(self.reporter, report, {"kind", "details"})
         i = await self.submit_edit(form, report, 1, "typo", "wrong sign")
-        i.response.edit_message.assert_not_called()
-        i.response.defer.assert_called_once()
+        i.edit_original_response.assert_not_called()
+        self.assertEqual((self.edits(), self.forum.threads[0].messages), ([], {}))
 
     async def test_owner_edits_the_type_but_not_the_text(self):
         await self.send("2C17")
         [report] = self.db.reports("Axler", "2C17")
         owner = self.reporter.config.owner_id
         form = (await self.press_edit(report, owner)).response.send_modal.call_args.args[0]
-        self.assertEqual([f["label"] for f in form.to_dict()["components"]], ["Submission Type"])
+        self.assertEqual(
+            [f["label"] for f in form.to_dict()["components"]],
+            ["Book", "Exercise Number", "Submission Type"],
+        )
         await self.submit_edit(form, report, owner, "logic", "")
         [report] = self.db.reports("Axler", "2C17")
         self.assertEqual((report.kind, report.details), ("logic", "wrong sign"))
@@ -241,12 +249,203 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         stranger = await self.press_edit(report, who=2)
         self.db.conn.execute("UPDATE reports SET status = 'resolved'")
         late = await self.submit_edit(form, report, 1, "logic", "too late")
-        for i in (stranger, late):
-            i.response.send_modal.assert_not_called()
-            i.response.edit_message.assert_not_called()
-            self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
+        stranger.response.send_modal.assert_not_called()
+        late.edit_original_response.assert_not_called()
+        for refusal in (stranger.response.send_message, late.followup.send):
+            self.assertTrue(refusal.call_args.kwargs["ephemeral"])
         [report] = self.db.reports("Axler", "2C17")
         self.assertEqual((report.kind, report.details), ("typo", "wrong sign"))
+
+    def edits(self):
+        return [tuple(r) for r in self.db.conn.execute("SELECT old_book, old_exercise FROM edits")]
+
+    async def edit_exercise(self, exercise, book="Axler"):
+        """The reporter of the first report on Axler 2C17 changes its exercise."""
+        report = self.db.reports("Axler", "2C17")[0]
+        form = (await self.press_edit(report, who=1)).response.send_modal.call_args.args[0]
+        return await self.submit_edit(form, report, 1, "typo", "wrong sign", book, exercise)
+
+    async def test_only_report_with_wrong_exercise_renames_the_post(self):
+        await self.send("2C17")
+        [thread] = self.forum.threads
+        thread.archived = True
+        await self.edit_exercise("1.2.3", book="Dummit & Foote")
+        self.assertEqual(thread.name, "Dummit & Foote 1.2.3")
+        self.assertEqual({t.name for t in thread.applied_tags}, {"Dummit & Foote", "Open"})
+        self.assertFalse(thread.archived)
+        [moved] = self.db.reports("Dummit & Foote", "1.2.3")
+        self.assertEqual(moved.details, "wrong sign")
+        self.assertEqual(self.edits(), [("Axler", "2C17")])
+        # The old exercise starts fresh: its next report must not land in the renamed post.
+        await self.send("2C17", who=2)
+        self.assertEqual([t.name for t in self.forum.threads], ["Dummit & Foote 1.2.3", "Axler 2C17"])
+
+    async def test_rename_onto_an_exercise_whose_post_was_deleted(self):
+        await self.send("2C18", who=2)
+        self.forum.threads[0] = FakeThread(99, "something else", [])
+        await self.send("2C17")
+        thread = self.forum.threads[-1]
+        await self.edit_exercise("2C18")
+        self.assertEqual(self.db.thread_id("Axler", "2C18"), thread.id)
+        [report] = self.db.reports("Axler", "2C18")
+        self.assertEqual(report.reporter_id, 1)
+
+    async def test_reports_of_a_deleted_post_no_longer_count(self):
+        await self.send("2C17", details="old")
+        [old] = self.db.reports("Axler", "2C17")
+        self.forum.threads[0] = FakeThread(99, "something else", [])
+        await self.send("2C17", details="new")
+        await self.send("2C18", who=2)
+        [new] = self.db.reports("Axler", "2C17")
+        self.assertEqual(new.details, "new")
+        await self.edit_exercise("2C18")
+        self.assertTrue(self.forum.threads[1].locked)
+        # The old text is kept, but nobody can edit it.
+        old = self.db.report(old.id)
+        self.assertEqual((old.details, old.status), ("old", "deleted"))
+        self.assertEqual(editable_fields(old, user_id=1, owner_id=1), set())
+
+    async def test_deleting_messages_by_hand(self):
+        client = bot.ErrataBot(load_config(), self.db)
+        client.fetch_channel = self.fetch
+        await self.send("2C17")
+        i = await self.send("2C17", who=2)
+        view = i.edit_original_response.call_args.kwargs["view"]
+        await view.add.callback(interaction(self.guild, user(2)))
+        [thread] = self.forum.threads
+        first, second = self.db.reports("Axler", "2C17")
+        await client.on_raw_message_delete(NS(message_id=12345))  # not a report
+        await client.on_raw_message_delete(NS(message_id=first.message_id))
+        self.assertEqual(self.db.reports("Axler", "2C17"), [second])
+        self.assertFalse(thread.locked)
+        await client.on_raw_bulk_message_delete(NS(message_ids={second.message_id}))
+        self.assertTrue(thread.locked)
+        self.assertEqual({t.name for t in thread.applied_tags}, {"Axler"})
+        # With nothing left to show, the next report is posted right away.
+        await self.send("2C17", who=3)
+        self.assertFalse(thread.locked)
+        self.assertEqual(len(self.db.reports("Axler", "2C17")), 1)
+
+    async def test_deleting_a_post_by_hand(self):
+        client = bot.ErrataBot(load_config(), self.db)
+        await self.send("2C17")
+        await self.send("2C18")
+        gone = self.forum.threads.pop(0)
+        await client.on_raw_thread_delete(NS(thread_id=gone.id))
+        self.assertEqual(self.db.reports("Axler", "2C17"), [])
+        self.assertEqual(len(self.db.reports("Axler", "2C18")), 1)
+
+    async def test_unreadable_new_exercise_changes_nothing(self):
+        await self.send("2C17")
+        i = await self.edit_exercise("chapter 2")
+        self.assertIn("Nothing was changed", i.followup.send.call_args.args[0])
+        self.assertEqual(i.followup.send.call_args.kwargs["embed"].description, "wrong sign")
+        self.assertEqual([t.name for t in self.forum.threads], ["Axler 2C17"])
+        self.assertEqual(self.edits(), [])
+
+    async def test_report_moves_out_of_a_shared_post(self):
+        await self.send("2C17")
+        i = await self.send("2C17", who=2, details="stays")
+        view = i.edit_original_response.call_args.kwargs["view"]
+        await view.add.callback(interaction(self.guild, user(2)))
+        [before, _] = self.db.reports("Axler", "2C17")
+        await self.edit_exercise("2C18")
+        old, new = self.forum.threads
+        self.assertEqual((old.name, new.name), ("Axler 2C17", "Axler 2C18"))
+        self.assertFalse(old.locked)
+        [stayed] = self.db.reports("Axler", "2C17")
+        self.assertEqual(stayed.details, "stays")
+        [moved] = self.db.reports("Axler", "2C18")
+        self.assertEqual((moved.id, moved.reporter_id), (before.id, 1))
+        self.assertNotEqual(moved.message_id, before.message_id)
+        self.assertEqual(self.db.report_at(moved.message_id), moved)
+        note = old.messages[before.message_id]
+        self.assertIn("Moved to [Axler 2C18]", note["content"])
+        self.assertEqual((note["embed"], note["view"]), (None, None))
+        self.assertEqual(self.edits(), [("Axler", "2C17")])
+
+    async def test_last_report_moving_out_locks_the_post(self):
+        await self.send("2C17")
+        await self.send("2C18", who=2)
+        await self.edit_exercise("2C18")
+        old, new = self.forum.threads
+        self.assertTrue(old.locked)
+        self.assertEqual({t.name for t in old.applied_tags}, {"Axler"})
+        self.assertEqual(new.sent, 1)
+        self.assertEqual(len(self.db.reports("Axler", "2C18")), 2)
+        # A new report on the old exercise reuses and unlocks its post.
+        await self.send("2C17", who=3)
+        self.assertEqual((len(self.forum.threads), old.locked), (2, False))
+        self.assertEqual({t.name for t in old.applied_tags}, {"Axler", "Open"})
+
+    async def test_rate_limited_edit_can_be_retried(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        form = EditForm(self.reporter, report, {"details"})
+        form.book._values, form.exercise._value = ["Axler"], "2C18"
+        form.kind._values, form.details._value = ["logic"], "new text"
+        i = self.on_message(report, 1)
+        await i.response.defer()
+        await form.on_error(i, discord.RateLimited(209.5))
+        press = self.on_message(report, 1)
+        await i.followup.send.call_args.kwargs["view"].again.callback(press)
+        reopened = press.response.send_modal.call_args.args[0]
+        self.assertEqual(
+            (reopened.exercise.default, reopened.details.default), ("2C18", "new text")
+        )
+        # Sent from the private message, which then turns into the usual confirmation.
+        i = await self.submit_edit(
+            reopened, NS(message_id=555), 1, "logic", "new text", exercise="2C18"
+        )
+        self.assertEqual(self.forum.threads[0].name, "Axler 2C18")
+        reply = i.edit_original_response.call_args.kwargs
+        self.assertIn("Posted to **Axler 2C18**", reply["content"])
+        self.assertEqual(reply["embeds"], [])
+        self.assertIsInstance(reply["view"].children[0], PrivateEditButton)
+
+    async def test_failed_repost_saves_nothing(self):
+        await self.send("2C17")
+        await self.send("2C18", who=2)
+        self.forum.threads[1].send = AsyncMock(side_effect=discord.RateLimited(500))
+        with self.assertRaises(discord.RateLimited):
+            await self.edit_exercise("2C18")
+        self.assertEqual(len(self.db.reports("Axler", "2C17")), 1)
+        self.assertEqual((self.edits(), self.forum.threads[0].messages), ([], {}))
+
+    async def test_your_own_report_is_labeled_like_the_others(self):
+        await self.send("2C17")
+        i = await self.send("2C17", who=2)
+        titles = [e.title for e in i.edit_original_response.call_args.kwargs["embeds"]]
+        self.assertEqual(
+            titles, ["Typos/Stylistic from user1 (open)", "Typos/Stylistic from you (not posted yet)"]
+        )
+
+    async def test_rate_limit_says_when_to_try_again(self):
+        draft = Draft("Axler", "2C17", "typo", "wrong sign")
+        form = ReportForm(self.reporter)
+        form.book._values, form.exercise._value = [draft.book], draft.exercise
+        form.kind._values, form.details._value = [draft.kind], draft.details
+        i = interaction(self.guild, user(1))
+        await i.response.defer()
+        await form.on_error(i, discord.RateLimited(209.5))
+        self.assertIn("Try again in about 4 min", i.followup.send.call_args.args[0])
+        sent = i.followup.send.call_args.kwargs
+        self.assertEqual(sent["embed"].description, "wrong sign")
+        press = interaction(self.guild, user(1))
+        await sent["view"].again.callback(press)
+        reopened = press.response.send_modal.call_args.args[0]
+        self.assertEqual((reopened.exercise.default, reopened.details.default), ("2C17", "wrong sign"))
+        # Other errors get no button, since the report may have been posted after all.
+        await form.on_error(i, ValueError())
+        self.assertIs(i.followup.send.call_args.kwargs["view"], discord.utils.MISSING)
+
+    async def test_failed_rename_saves_nothing(self):
+        await self.send("2C17")
+        self.forum.threads[0].edit = AsyncMock(side_effect=discord.RateLimited(500))
+        with self.assertRaises(discord.RateLimited):
+            await self.edit_exercise("2C18")
+        self.assertEqual(len(self.db.reports("Axler", "2C17")), 1)
+        self.assertEqual(self.edits(), [])
 
     async def test_already_covered_posts_nothing(self):
         await self.send("2C17")

@@ -23,9 +23,13 @@ class Draft:
     kind: str
     details: str
 
+    @property
+    def title(self) -> str:
+        return f"{self.book} {self.exercise}"
 
-def report_embed(kind: str, details: str) -> discord.Embed:
-    return discord.Embed(title=KINDS[kind][0], description=details)
+
+def report_embed(draft: Draft) -> discord.Embed:
+    return discord.Embed(title=KINDS[draft.kind][0], description=draft.details)
 
 
 def own_embed(details: str) -> discord.Embed:
@@ -36,17 +40,24 @@ def shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def posted_text(book: Book, exercise: str, kind: str, link: str) -> str:
+def unreadable_text(book: Book, exercise: str) -> str:
     return (
-        f"Posted to **{book.tag} {exercise}** as **{KINDS[kind][0]}**. "
+        f"I can't read “{shorten(exercise, 100)}” as one {book.tag} exercise number. "
+        f"Write it like {book.numbering}."
+    )
+
+
+def posted_text(draft: Draft, link: str) -> str:
+    return (
+        f"Posted to **{draft.title}** as **{KINDS[draft.kind][0]}**. "
         f"Paste any extra details, screenshots, or long comments there: {link}"
     )
 
 
 def existing_text(
-    book: Book, exercise: str, thread: discord.Thread, reports: list[Report]
+    draft: Draft, thread: discord.Thread, reports: list[Report]
 ) -> str:
-    text = f"### Wait! [{book.tag} {exercise}]({thread.jump_url}) already has some reports.\n\n"
+    text = f"### Wait! [{draft.title}]({thread.jump_url}) already has some reports.\n\n"
     if len(reports) > SHOWN_REPORTS:
         text += (
             f"Here are the latest {SHOWN_REPORTS}; "
@@ -55,11 +66,15 @@ def existing_text(
     return text + "Has your issue already been reported? Nothing will be posted until you choose."
 
 
-def existing_embeds(reports: list[Report]) -> list[discord.Embed]:
-    return [
+def existing_embeds(reports: list[Report], draft: Draft) -> list[discord.Embed]:
+    embeds = [
         discord.Embed(
             title=f"{KINDS[r.kind][0]} from {shorten(r.reporter_name, 32)} ({r.status})",
             description=shorten(r.details, 250),
         )
         for r in reports[-SHOWN_REPORTS:]
     ]
+    yours = discord.Embed(
+        title=f"{KINDS[draft.kind][0]} from you (not posted yet)", description=draft.details
+    )
+    return [*embeds, yours]

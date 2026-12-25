@@ -3,6 +3,7 @@ Also keeps the to-do channel up to date.
 """
 
 import asyncio
+import dataclasses
 import datetime as dt
 import logging
 from typing import Any, cast
@@ -12,6 +13,7 @@ import discord
 from config import Config
 from db import Database, Post, Report
 from report import messages
+from report.editing import ReportView
 from report.messages import Draft, needs_ready_button, report_embed, result_text, todo_message
 
 log = logging.getLogger("errata")
@@ -72,11 +74,12 @@ class Reporter:
     # Once a report is saved, later problems are only logged, so nobody sends it twice.
 
     async def add(
-        self, guild: discord.Guild, user: discord.abc.User, draft: Draft, view: discord.ui.View
+        self, guild: discord.Guild, user: discord.abc.User, draft: Draft
     ) -> tuple[int, str]:
         """Post and save a new report. Returns its id and link."""
         ready = not needs_ready_button(draft.kind)
         embed = report_embed(draft.kind, draft.details, ready=ready)
+        view = ReportView(self, ready=ready)
         thread, message = await self.send(guild, draft, user.id, embed, view)
         report_id = self.db.add_report(
             book=draft.book,
@@ -92,14 +95,7 @@ class Reporter:
         await self.update_todo()
         return report_id, message.jump_url
 
-    async def edit(
-        self,
-        guild: discord.Guild,
-        report: Report,
-        draft: Draft,
-        editor_id: int,
-        view: discord.ui.View,
-    ) -> str:
+    async def edit(self, guild: discord.Guild, report: Report, draft: Draft, editor_id: int) -> str:
         """Change a report, moving it if its exercise changed. Returns its link.
 
         Discord goes first, since it's more likely to fail than the database.
@@ -109,6 +105,7 @@ class Reporter:
         embed = report_embed(
             draft.kind, draft.details, status=report.status, note=report.note, ready=ready
         )
+        view = self.report_view(dataclasses.replace(report, ready=ready))
         moving = (draft.book, draft.exercise) != (post.book, post.exercise)
         if not moving or await self.rename(guild, post, draft):
             self.db.edit_report(
@@ -118,8 +115,9 @@ class Reporter:
                 self.db.set_ready(report.id)
             if moving:
                 self.db.rename_post(post, draft.book, draft.exercise)
+            link = await self.change_message(post, report.message_id, embed=embed, view=view)
             await self.update_todo(report.id)
-            return await self.change_message(post, report.message_id, embed=embed, view=view)
+            return link
 
         thread, message = await self.send(
             guild, draft, report.reporter_id, embed, view, is_open=report.status == "open"
@@ -147,10 +145,11 @@ class Reporter:
             await self.update_post(self.db.post(moved.post_id))
         return message.jump_url
 
-    async def resolve(self, report: Report, status: str, note: str, view: discord.ui.View) -> None:
+    async def resolve(self, report: Report, status: str, note: str) -> None:
         """Accept, reject or reopen a report."""
         post = self.db.post(report.post_id)
         embed = report_embed(report.kind, report.details, status=status, note=note)
+        view = self.report_view(dataclasses.replace(report, status=status, ready=True))
         await self.change_message(post, report.message_id, embed=embed, view=view)
         self.db.set_result(report.id, status, note)
         # No ping for a new note, or about blanket's own report.
@@ -174,10 +173,11 @@ class Reporter:
         except Exception as e:
             log.warning("Couldn't tell the reporter of report %s: %s", report.id, e)
 
-    async def mark_ready(self, report: Report, view: discord.ui.View) -> None:
+    async def mark_ready(self, report: Report) -> None:
         """The reporter has finished writing."""
         post = self.db.post(report.post_id)
         embed = report_embed(report.kind, report.details)
+        view = self.report_view(dataclasses.replace(report, ready=True))
         await self.change_message(post, report.message_id, embed=embed, view=view)
         self.db.set_ready(report.id)
         await self.update_todo(report.id)
@@ -273,6 +273,10 @@ class Reporter:
             if channel.name.lower() == self.config.todo.lower():
                 return channel
         return None
+
+    def report_view(self, report: Report) -> ReportView:
+        """The buttons a report should have now."""
+        return ReportView(self, ready=report.ready, finished=report.status != "open")
 
     async def update_todo(self, changed: int | None = None) -> None:
         """Add or remove to-do entries as needed, and rewrite the changed report's entry."""

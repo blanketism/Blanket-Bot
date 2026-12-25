@@ -4,7 +4,7 @@ import discord
 
 from exercise_ids import single_id
 from report import messages
-from report.editing import ReportView, confirm
+from report.editing import confirm
 from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
 from report.messages import (
@@ -34,8 +34,7 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
     async with reporter.lock:
         thread, reports = await reporter.find_existing(guild, draft)
         if thread is None:
-            view = ReportView(reporter, ready=ready)
-            posted = await reporter.add(guild, interaction.user, draft, view)
+            posted = await reporter.add(guild, interaction.user, draft)
     if posted is not None:
         await confirm(interaction, draft, *posted, ready=ready)
         return
@@ -103,9 +102,7 @@ class ExistingPostView(discord.ui.View):
         await interaction.response.edit_message(view=None)
         ready = not needs_ready_button(self.draft.kind)
         async with self.reporter.lock:
-            posted = await self.reporter.add(
-                guild, interaction.user, self.draft, ReportView(self.reporter, ready=ready)
-            )
+            posted = await self.reporter.add(guild, interaction.user, self.draft)
         await confirm(interaction, self.draft, *posted, ready=ready)
 
     @discord.ui.button(label=messages.ALREADY_COVERED, style=discord.ButtonStyle.secondary)

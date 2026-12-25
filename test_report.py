@@ -766,9 +766,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
             if exercise == "2C19":  # this time, onto a post with an open report
                 await self.send("2C19", who=3)
                 await self.send("2C18", who=3)
-                view = ReportView(self.reporter, ready=True)
                 draft = Draft("Axler", "2C18", "typo", "another")
-                await self.reporter.add(self.guild, user(3), draft, view)
+                await self.reporter.add(self.guild, user(3), draft)
             report = self.db.report(first.id)
             form = (await self.press_edit(report, owner)).response.send_modal.call_args.args[0]
             await self.submit_edit(form, report, owner, "typo", "", exercise=exercise)

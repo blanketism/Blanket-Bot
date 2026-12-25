@@ -1,13 +1,18 @@
 """What the report and edit forms share."""
 
+from __future__ import annotations
+
 import logging
 import math
+from typing import TYPE_CHECKING
 
 import discord
 
 from report import messages
-from report.forum import Reporter
 from report.messages import KINDS, Draft, own_embed
+
+if TYPE_CHECKING:  # forum.py imports this file
+    from report.forum import Reporter
 
 log = logging.getLogger("errata")
 

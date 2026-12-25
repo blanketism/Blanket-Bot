@@ -1,17 +1,22 @@
 """The buttons on a report, and the edit form."""
 
+from __future__ import annotations
+
 import logging
 import re
+from typing import TYPE_CHECKING
 
 import discord
 
 from db import Report
 from exercise_ids import single_id
 from report import messages
-from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
 from report.messages import Draft, needs_ready_button, posted_text, unreadable_text
 from report.resolving import mark_ready, open_resolve_form
+
+if TYPE_CHECKING:  # forum.py imports this file
+    from report.forum import Reporter
 
 log = logging.getLogger("errata")
 
@@ -90,13 +95,7 @@ class EditForm(BaseForm):
         # Both are set, since the form is opened by a button on a message in the server.
         assert interaction.guild is not None and interaction.message is not None
         ready = report.ready or not needs_ready_button(new.kind)
-        link = await reporter.edit(
-            interaction.guild,
-            report,
-            new,
-            interaction.user.id,
-            ReportView(reporter, ready=ready, finished=report.status != "open"),
-        )
+        link = await reporter.edit(interaction.guild, report, new, interaction.user.id)
         if interaction.message.id != report.message_id:  # opened from a private message
             await confirm(interaction, new, report.id, link, ready=ready)
 
@@ -110,10 +109,16 @@ class EditForm(BaseForm):
 class ReportView(discord.ui.View):
     """The buttons on a public report.
 
-    Ready for review goes away once pressed. A finished report only has Change result.
+    Ready for review goes away once it's ready. A finished report only has Change result.
     """
 
-    def __init__(self, reporter: Reporter, *, ready: bool, finished: bool = False):
+    def __init__(
+        self,
+        reporter: Reporter,
+        *,
+        ready: bool,
+        finished: bool = False,
+    ):
         super().__init__(timeout=None)
         self.reporter = reporter
         if ready or finished:
@@ -131,8 +136,7 @@ class ReportView(discord.ui.View):
         label=messages.READY, style=discord.ButtonStyle.success, custom_id="errata:ready"
     )
     async def mark_ready(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        view = ReportView(self.reporter, ready=True)
-        await mark_ready(self.reporter, interaction, self.find_report(interaction), view)
+        await mark_ready(self.reporter, interaction, self.find_report(interaction))
 
     @discord.ui.button(
         label=messages.EDIT, style=discord.ButtonStyle.secondary, custom_id="errata:edit"
@@ -144,10 +148,7 @@ class ReportView(discord.ui.View):
         label=messages.RESOLVE, style=discord.ButtonStyle.secondary, custom_id="errata:resolve"
     )
     async def resolve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        def view_for(status: str) -> ReportView:
-            return ReportView(self.reporter, ready=True, finished=status != "open")
-
-        await open_resolve_form(self.reporter, interaction, self.find_report(interaction), view_for)
+        await open_resolve_form(self.reporter, interaction, self.find_report(interaction))
 
     async def on_error(
         self, interaction: discord.Interaction, error: Exception, _: discord.ui.Item
@@ -156,17 +157,17 @@ class ReportView(discord.ui.View):
 
 
 async def update_buttons(reporter: Reporter) -> None:
-    """Give older reports the current buttons. Does nothing once that has worked."""
+    """Give older reports the current buttons, until that has worked once."""
     if reporter.db.buttons_version() >= BUTTONS_VERSION:
         return
     failed = False
     async with reporter.lock:
         for report in reporter.db.all_reports():
-            finished = report.status != "open"
-            view = ReportView(reporter, ready=report.ready, finished=finished)
             try:
                 await reporter.change_message(
-                    reporter.db.post(report.post_id), report.message_id, view=view
+                    reporter.db.post(report.post_id),
+                    report.message_id,
+                    view=reporter.report_view(report),
                 )
             except discord.NotFound:
                 pass  # deleted by hand
@@ -223,7 +224,7 @@ class PrivateEditButton(
     @classmethod
     async def from_custom_id(
         cls, interaction: discord.Interaction, item: discord.ui.Item, match: re.Match[str]
-    ) -> "PrivateEditButton":
+    ) -> PrivateEditButton:
         return cls(int(match["report_id"]))
 
     async def callback(self, interaction: discord.Interaction) -> None:

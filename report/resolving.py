@@ -1,40 +1,40 @@
 """What the Resolve and Ready for review buttons do."""
 
-from collections.abc import Callable
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import discord
 
 from db import Report
 from report import messages
-from report.forum import Reporter
 from report.inputs import explain_failure, tell
 from report.messages import RESULTS
+
+if TYPE_CHECKING:  # forum.py imports this file
+    from report.forum import Reporter
 
 
 async def open_resolve_form(
     reporter: Reporter,
     interaction: discord.Interaction,
     report: Report | None,
-    view_for: Callable[[str], discord.ui.View],
 ) -> None:
     if interaction.user.id != reporter.config.owner_id:
         await tell(interaction, messages.ONLY_BLANKET)
     elif report is None or report.status == "deleted":
         await tell(interaction, messages.GONE)
     else:
-        await interaction.response.send_modal(ResolveForm(reporter, report, view_for))
+        await interaction.response.send_modal(ResolveForm(reporter, report))
 
 
 class ResolveForm(discord.ui.Modal):
     """The result and an optional note. A finished report can also be reopened."""
 
-    def __init__(
-        self, reporter: Reporter, report: Report, view_for: Callable[[str], discord.ui.View]
-    ):
+    def __init__(self, reporter: Reporter, report: Report):
         super().__init__(title=messages.RESOLVE_TITLE)
         self.reporter = reporter
         self.report_id = report.id
-        self.view_for = view_for  # the report's buttons, given its new status
         options = [
             discord.SelectOption(
                 label=messages.RESULT_LABELS[status],
@@ -75,7 +75,7 @@ class ResolveForm(discord.ui.Modal):
             if report is None or report.status == "deleted":
                 await tell(interaction, messages.DELETED_MEANWHILE)
                 return
-            await self.reporter.resolve(report, status, note, self.view_for(status))
+            await self.reporter.resolve(report, status, note)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         await explain_failure(interaction, error, self.note.value, messages.RESULT_FAILED)
@@ -85,7 +85,6 @@ async def mark_ready(
     reporter: Reporter,
     interaction: discord.Interaction,
     report: Report | None,
-    view: discord.ui.View,
 ) -> None:
     if report is None:
         await tell(interaction, messages.NOT_FOUND)
@@ -97,4 +96,4 @@ async def mark_ready(
     async with reporter.lock:
         report = reporter.db.report(report.id)  # it may have changed
         if report is not None and report.status == "open" and not report.ready:
-            await reporter.mark_ready(report, view)
+            await reporter.mark_ready(report)

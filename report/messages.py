@@ -35,6 +35,7 @@ NOTE_HELP = "Optional. Everyone can see it."
 
 # Refusals
 ONLY_BLANKET = "Only blanket can use this."
+ONLY_REVIEWERS = "Only the review committee can use this."
 ONLY_REPORTER_EDITS = "Only the person who reported this can edit it."
 ONLY_REPORTER_READY = "Only the person who reported this can mark it ready."
 NOT_FOUND = "I can't find this report anymore. Please tell blanket."

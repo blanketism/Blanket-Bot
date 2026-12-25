@@ -24,13 +24,13 @@ log = logging.getLogger("errata")
 BUTTONS_VERSION = 3
 
 
-def editable_fields(report: Report, user_id: int, owner_id: int) -> set[str]:
+def editable_fields(report: Report, user_id: int, *, is_reviewer: bool) -> set[str]:
     fields = set()
     if report.status == "deleted":
         return fields
     if user_id == report.reporter_id and report.status == "open":
         fields |= {"book", "exercise", "kind", "details"}
-    if user_id == owner_id:
+    if is_reviewer:
         fields |= {"book", "exercise", "kind"}
     return fields
 
@@ -53,7 +53,8 @@ async def check_edit(
     if report is None:
         refusal = messages.NOT_FOUND
     else:
-        fields = editable_fields(report, interaction.user.id, reporter.config.owner_id)
+        is_reviewer = reporter.is_reviewer(interaction.user)
+        fields = editable_fields(report, interaction.user.id, is_reviewer=is_reviewer)
         if fields:
             return report, fields
         if interaction.user.id == report.reporter_id:

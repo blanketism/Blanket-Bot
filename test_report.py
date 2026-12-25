@@ -111,8 +111,16 @@ class Tag:
         self.name = name
 
 
-def user(id):
-    return NS(id=id, mention=f"<@{id}>", display_name=f"user{id}")
+COMMITTEE = load_config().review_role
+
+
+def user(id, *roles):
+    return NS(
+        id=id,
+        mention=f"<@{id}>",
+        display_name=f"user{id}",
+        roles=[NS(id=r) for r in roles],
+    )
 
 
 def interaction(guild, who):
@@ -137,6 +145,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.forum = FakeForum()
         self.todo = FakeTodo()
         self.guild = NS(forums=[self.forum], text_channels=[self.todo])
+        self.guild.get_role = lambda id: None
         self.reporter = Reporter(NS(fetch_channel=self.fetch), load_config(), self.db)
         self.reporter.guild = self.guild
 
@@ -211,7 +220,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.db.report_at(12345))
 
     async def test_who_can_edit_what(self):
-        reporter, owner, stranger = 1, 2, 3
+        reporter, reviewer, stranger = 1, 2, 3
         await self.send("2C17", who=reporter)
         [report] = self.db.reports("Axler", "2C17")
         everything = {"book", "exercise", "kind", "details"}
@@ -222,11 +231,14 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         ):
             report.status = status
             with self.subTest(status):
-                self.assertEqual(editable_fields(report, reporter, owner), reporter_fields)
-                self.assertEqual(editable_fields(report, owner, owner), everything - {"details"})
-                self.assertEqual(editable_fields(report, stranger, owner), set())
+                for who, is_reviewer, fields in (
+                    (reporter, False, reporter_fields),
+                    (reviewer, True, everything - {"details"}),
+                    (stranger, False, set()),
+                ):
+                    self.assertEqual(editable_fields(report, who, is_reviewer=is_reviewer), fields)
         report.status = "open"
-        self.assertEqual(editable_fields(report, reporter, owner_id=reporter), everything)
+        self.assertEqual(editable_fields(report, reporter, is_reviewer=True), everything)
 
     def on_message(self, report, who):
         i = interaction(self.guild, user(who))
@@ -379,7 +391,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         # The old text is kept, but nobody can edit it.
         old = self.db.report(old.id)
         self.assertEqual((old.details, old.status), ("old", "deleted"))
-        self.assertEqual(editable_fields(old, user_id=1, owner_id=1), set())
+        self.assertEqual(editable_fields(old, user_id=1, is_reviewer=True), set())
 
     async def test_deleting_messages_by_hand(self):
         client = bot.ErrataBot(load_config(), self.db)
@@ -583,6 +595,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.guild.text_channels = []
         problems = client.problems(self.guild)
         self.assertIn("#errata has no tag 'Open'.", problems)
+        self.assertTrue(any("review_role" in p for p in problems))
         self.assertIn("No text channel named #errata-todo that the bot can see.", problems)
 
     async def run_setup(self, channel, who=None):
@@ -693,6 +706,42 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [report] = self.db.reports("Axler", "2C17")
         await self.resolve(report, "accepted")
         self.assertEqual(self.forum.threads[0].sent, 0)
+
+    # The review committee
+
+    async def open_as(self, who, report):
+        """Press Resolve as a committee member. Returns the form."""
+        press = self.on_message(report, who.id)
+        press.user = who
+        await ReportView(self.reporter, ready=True).resolve.callback(press)
+        return press.response.send_modal.call_args.args[0]
+
+    async def submit_as(self, who, form, report, status, note=""):
+        form.result._values, form.note._value = [status], note
+        i = self.on_message(report, who.id)
+        i.user = who
+        await form.on_submit(i)
+        return i
+
+    async def test_committee_can_resolve_even_their_own_report(self):
+        await self.send("2C17")
+        await self.add_second()
+        [thread] = self.forum.threads
+        member = user(2, COMMITTEE)
+        for report in self.db.reports("Axler", "2C17"):
+            form = await self.open_as(member, report)
+            await self.submit_as(member, form, report, "accepted")
+            saved = self.db.report(report.id)
+            self.assertEqual(saved.status, "accepted")
+        self.assertEqual(thread.sent, 2)  # the second report, and one ping to the first reporter
+
+    async def test_committee_can_not_run_setup(self):
+        channel = MagicMock(spec=discord.TextChannel)
+        channel.send = AsyncMock()
+        i = interaction(self.guild, user(2, COMMITTEE))
+        i.client, i.channel = bot.ErrataBot(load_config(), self.db), channel
+        await bot.setup.callback(i)
+        channel.send.assert_not_called()
 
     async def test_wording_depends_on_the_type(self):
         await self.send("2C17", kind="alternative")

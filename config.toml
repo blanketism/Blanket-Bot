@@ -2,6 +2,9 @@ guild_id = 0
 
 owner_id = 178624944505094144
 
+# The review committee's role. Its members can do what the owner can, except /setup. 0 for none.
+review_role = 1525721595279048735
+
 forum = "errata"
 
 # A channel listing the reports that still need an answer.

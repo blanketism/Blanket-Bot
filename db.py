@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS reports (
     reporter_name TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'open',             -- open, accepted, rejected, deleted
     created_at    TEXT NOT NULL,
-    note          TEXT NOT NULL DEFAULT '',                 -- blanket's note on the result
+    note          TEXT NOT NULL DEFAULT '',                 -- the reviewer's note
     ready         INTEGER NOT NULL DEFAULT 1,               -- 0 while it's still being written
     todo_id       INTEGER                                   -- its message in the to-do channel
 );

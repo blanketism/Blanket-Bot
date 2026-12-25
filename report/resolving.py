@@ -20,8 +20,8 @@ async def open_resolve_form(
     interaction: discord.Interaction,
     report: Report | None,
 ) -> None:
-    if interaction.user.id != reporter.config.owner_id:
-        await tell(interaction, messages.ONLY_BLANKET)
+    if not reporter.is_reviewer(interaction.user):
+        await tell(interaction, messages.ONLY_REVIEWERS)
     elif report is None or report.status == "deleted":
         await tell(interaction, messages.GONE)
     else:
@@ -75,7 +75,7 @@ class ResolveForm(discord.ui.Modal):
             if report is None or report.status == "deleted":
                 await tell(interaction, messages.DELETED_MEANWHILE)
                 return
-            await self.reporter.resolve(report, status, note)
+            await self.reporter.resolve(report, status, note, interaction.user)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         await explain_failure(interaction, error, self.note.value, messages.RESULT_FAILED)
@@ -87,13 +87,13 @@ async def open_ready_form(
     user_id = interaction.user.id
     if report is None:
         await tell(interaction, messages.NOT_FOUND)
-    elif user_id not in (report.reporter_id, reporter.config.owner_id):
+    elif user_id != report.reporter_id and not reporter.is_reviewer(interaction.user):
         await tell(interaction, messages.ONLY_REPORTER_READY)
     elif report.status != "open":
         await tell(interaction, messages.not_editable_text(report))
     elif user_id == report.reporter_id:
         await interaction.response.send_modal(ReadyForm(reporter, report))
-    else:  # blanket can't change someone else's text, so there's no form
+    else:  # reviewers can't change someone else's text, so there's no form
         await interaction.response.defer()
         await mark_ready(reporter, interaction, report.id, None)
 

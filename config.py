@@ -21,6 +21,7 @@ class Book:
 class Config:
     guild_id: int
     owner_id: int
+    review_role: int
     forum: str
     todo: str
     books: list[Book]
@@ -36,7 +37,9 @@ def load_config(path: Path = ROOT / "config.toml") -> Config:
     for book in books:
         if not book.tag or book.numbering not in NUMBERINGS:
             sys.exit(f"Invalid book configuration: {book}")
-    return Config(raw["guild_id"], raw["owner_id"], raw["forum"], raw["todo"], books)
+    return Config(
+        raw["guild_id"], raw["owner_id"], raw["review_role"], raw["forum"], raw["todo"], books
+    )
 
 
 def load_token() -> str:

@@ -86,6 +86,9 @@ class ErrataBot(discord.Client):
         found = []
         if not self.config.owner_id:
             found.append("Set owner_id in config.toml: nobody can run /setup yet.")
+        role = self.config.review_role
+        if role and guild.get_role(role) is None:
+            found.append(f"The server has no role with the id {role} (review_role in config.toml).")
         if not any(c.name.lower() == self.config.todo.lower() for c in guild.text_channels):
             found.append(f"No text channel named #{self.config.todo} that the bot can see.")
         try:

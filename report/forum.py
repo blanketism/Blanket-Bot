@@ -33,6 +33,13 @@ class Reporter:
         self.guild: discord.Guild | None = None  # set once the bot has connected
         self.outdated: set[int] = set()  # posts whose tags couldn't be updated yet
 
+    def is_reviewer(self, user: discord.abc.User) -> bool:
+        """Whether someone is blanket or on the review committee."""
+        roles = getattr(user, "roles", ())  # only members of the server have them
+        return user.id == self.config.owner_id or any(
+            r.id == self.config.review_role for r in roles
+        )
+
     def forum(self, guild: discord.Guild) -> discord.ForumChannel:
         for forum in guild.forums:
             if forum.name.lower() == self.config.forum.lower():
@@ -146,15 +153,17 @@ class Reporter:
             await self.update_post(self.db.post(moved.post_id))
         return message.jump_url
 
-    async def resolve(self, report: Report, status: str, note: str) -> None:
+    async def resolve(
+        self, report: Report, status: str, note: str, reviewer: discord.abc.User
+    ) -> None:
         """Accept, reject or reopen a report."""
         post = self.db.post(report.post_id)
         embed = report_embed(report.kind, report.details, status=status, note=note)
         view = self.report_view(dataclasses.replace(report, status=status, ready=True))
         await self.change_message(post, report.message_id, embed=embed, view=view)
         self.db.set_result(report.id, status, note)
-        # No ping for a new note, or about blanket's own report.
-        if status not in ("open", report.status) and report.reporter_id != self.config.owner_id:
+        # No ping for a new note, or about the reviewer's own report.
+        if status not in ("open", report.status) and report.reporter_id != reviewer.id:
             await self.notify(post, report, status, note)
         await self.update_post(post)
         await self.update_todo(report.id)

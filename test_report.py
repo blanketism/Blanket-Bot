@@ -47,7 +47,7 @@ class FakeForum:
     def __init__(self):
         self.threads = []
         self.available_tags = [
-            Tag(n) for n in ("Axler", "Dummit & Foote", "Folland", "Open", "Resolved", "Rejected")
+            Tag(n) for n in ("Axler", "Dummit & Foote", "Folland", "Open", "Resolved")
         ]
 
     async def archived_threads(self, limit=None):
@@ -166,7 +166,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         everything = {"book", "exercise", "kind", "details"}
         for status, reporter_fields in (
             ("open", everything),
-            ("resolved", set()),
+            ("accepted", set()),
             ("rejected", set()),
         ):
             report.status = status
@@ -255,7 +255,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [report] = self.db.reports("Axler", "2C17")
         form = EditForm(self.reporter, report, {"kind", "details"})
         stranger = await self.press_edit(report, who=2)
-        self.db.conn.execute("UPDATE reports SET status = 'resolved'")
+        self.db.conn.execute("UPDATE reports SET status = 'accepted'")
         late = await self.submit_edit(form, report, 1, "logic", "too late")
         stranger.response.send_modal.assert_not_called()
         late.edit_original_response.assert_not_called()

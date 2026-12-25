@@ -59,7 +59,7 @@ class EditForm(BaseForm):
 
     async def save(self, interaction: discord.Interaction) -> None:
         reporter = self.reporter
-        # The report may have been resolved or edited while the form was open.
+        # The report may have been handled or edited while the form was open.
         found = await check_edit(reporter, interaction, reporter.db.report(self.report_id))
         if found is None:
             return

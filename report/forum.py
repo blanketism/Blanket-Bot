@@ -10,7 +10,7 @@ from db import Database, Post, Report
 from report import messages
 from report.messages import Draft, report_embed
 
-STATUS_TAGS = ("Open", "Resolved", "Rejected")
+STATUS_TAGS = ("Open", "Resolved")
 
 
 class Reporter:

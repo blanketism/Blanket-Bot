@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS reports (
     details       TEXT NOT NULL,
     reporter_id   INTEGER NOT NULL,
     reporter_name TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'open',             -- open, resolved, rejected, deleted
+    status        TEXT NOT NULL DEFAULT 'open',             -- open, accepted, rejected, deleted
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS edits (

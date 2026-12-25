@@ -54,14 +54,11 @@ def posted_text(draft: Draft, link: str) -> str:
     )
 
 
-def existing_text(
-    draft: Draft, thread: discord.Thread, reports: list[Report]
-) -> str:
+def existing_text(draft: Draft, thread: discord.Thread, reports: list[Report]) -> str:
     text = f"### Wait! [{draft.title}]({thread.jump_url}) already has some reports.\n\n"
     if len(reports) > SHOWN_REPORTS:
         text += (
-            f"Here are the latest {SHOWN_REPORTS}; "
-            f"there are currently {len(reports)} reports.\n\n"
+            f"Here are the latest {SHOWN_REPORTS}; there are currently {len(reports)} reports.\n\n"
         )
     return text + "Has your issue already been reported? Nothing will be posted until you choose."
 

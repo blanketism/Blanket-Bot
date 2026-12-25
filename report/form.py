@@ -17,9 +17,7 @@ from report.messages import (
 PANEL_TITLE = "Report Error"
 
 
-async def submit(
-    reporter: Reporter, interaction: discord.Interaction, draft: Draft
-) -> None:
+async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Draft) -> None:
     guild = interaction.guild
     assert guild is not None
     book = reporter.config.book(draft.book)

@@ -47,8 +47,7 @@ class FakeForum:
     def __init__(self):
         self.threads = []
         self.available_tags = [
-            Tag(n)
-            for n in ("Axler", "Dummit & Foote", "Folland", "Open", "Resolved", "Rejected")
+            Tag(n) for n in ("Axler", "Dummit & Foote", "Folland", "Open", "Resolved", "Rejected")
         ]
 
     async def archived_threads(self, limit=None):
@@ -74,7 +73,10 @@ def interaction(guild, who):
     i = MagicMock()
     i.guild, i.user = guild, who
     i.response = MagicMock(
-        send_message=AsyncMock(), defer=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock()
+        send_message=AsyncMock(),
+        defer=AsyncMock(),
+        edit_message=AsyncMock(),
+        send_modal=AsyncMock(),
     )
     i.edit_original_response = AsyncMock()
     i.followup.send = AsyncMock()
@@ -108,7 +110,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({t.name for t in thread.applied_tags}, {"Axler", "Open"})
         self.assertIn("Axler 2C17", i.edit_original_response.call_args.kwargs["content"])
         [saved] = self.db.reports("Axler", "2C17")
-        self.assertEqual((saved.details, saved.reporter_id, saved.status), ("wrong sign", 1, "open"))
+        self.assertEqual(
+            (saved.details, saved.reporter_id, saved.status), ("wrong sign", 1, "open")
+        )
 
     async def test_spellings_share_a_post_and_ask_first(self):
         await self.send("2C17")
@@ -123,7 +127,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.send("2C17")
         [thread] = self.forum.threads
         thread.locked = thread.archived = True
-        thread.applied_tags = [t for t in self.forum.available_tags if t.name in ("Axler", "Resolved")]
+        thread.applied_tags = [
+            t for t in self.forum.available_tags if t.name in ("Axler", "Resolved")
+        ]
         i = await self.send("2C17", who=2)
         view = i.edit_original_response.call_args.kwargs["view"]
         for _ in range(2):  # a double press
@@ -158,7 +164,11 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.send("2C17", who=reporter)
         [report] = self.db.reports("Axler", "2C17")
         everything = {"book", "exercise", "kind", "details"}
-        for status, reporter_fields in (("open", everything), ("resolved", set()), ("rejected", set())):
+        for status, reporter_fields in (
+            ("open", everything),
+            ("resolved", set()),
+            ("rejected", set()),
+        ):
             report.status = status
             with self.subTest(status):
                 self.assertEqual(editable_fields(report, reporter, owner), reporter_fields)
@@ -177,9 +187,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await EditView(self.reporter).edit.callback(i)
         return i
 
-    async def submit_edit(
-        self, form, report, who, kind, details, book="Axler", exercise="2C17"
-    ):
+    async def submit_edit(self, form, report, who, kind, details, book="Axler", exercise="2C17"):
         form.book._values, form.exercise._value = [book], exercise
         form.kind._values, form.details._value = [kind], details
         i = self.on_message(report, who)
@@ -278,7 +286,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.edits(), [("Axler", "2C17")])
         # The old exercise starts fresh: its next report must not land in the renamed post.
         await self.send("2C17", who=2)
-        self.assertEqual([t.name for t in self.forum.threads], ["Dummit & Foote 1.2.3", "Axler 2C17"])
+        self.assertEqual(
+            [t.name for t in self.forum.threads], ["Dummit & Foote 1.2.3", "Axler 2C17"]
+        )
 
     async def test_rename_onto_an_exercise_whose_post_was_deleted(self):
         await self.send("2C18", who=2)
@@ -417,7 +427,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         i = await self.send("2C17", who=2)
         titles = [e.title for e in i.edit_original_response.call_args.kwargs["embeds"]]
         self.assertEqual(
-            titles, ["Typos/Stylistic from user1 (open)", "Typos/Stylistic from you (not posted yet)"]
+            titles,
+            ["Typos/Stylistic from user1 (open)", "Typos/Stylistic from you (not posted yet)"],
         )
 
     async def test_rate_limit_says_when_to_try_again(self):
@@ -434,7 +445,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         press = interaction(self.guild, user(1))
         await sent["view"].again.callback(press)
         reopened = press.response.send_modal.call_args.args[0]
-        self.assertEqual((reopened.exercise.default, reopened.details.default), ("2C17", "wrong sign"))
+        self.assertEqual(
+            (reopened.exercise.default, reopened.details.default), ("2C17", "wrong sign")
+        )
         # Other errors get no button, since the report may have been posted after all.
         await form.on_error(i, ValueError())
         self.assertIs(i.followup.send.call_args.kwargs["view"], discord.utils.MISSING)
@@ -489,7 +502,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_form_fits_discords_limits(self):
         form = ReportForm(self.reporter, Draft("Axler", "2C", "typo", "text"))
         fields = form.to_dict()["components"]
-        self.assertEqual([f["label"] for f in fields], ["Book", "Exercise Number", "Submission Type", "Details"])
+        self.assertEqual(
+            [f["label"] for f in fields], ["Book", "Exercise Number", "Submission Type", "Details"]
+        )
         for f in fields:
             self.assertLessEqual(len(f["label"]), 45)
             self.assertLessEqual(len(f.get("description") or ""), 100)

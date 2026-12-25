@@ -173,9 +173,7 @@ class Database:
         """Give a post and its reports to another exercise."""
         with self.conn:
             new_id = self.save_post(book, exercise, post.thread_id)
-            self.conn.execute(
-                "UPDATE reports SET post_id = ? WHERE post_id = ?", (new_id, post.id)
-            )
+            self.conn.execute("UPDATE reports SET post_id = ? WHERE post_id = ?", (new_id, post.id))
             self.conn.execute("DELETE FROM posts WHERE id = ?", (post.id,))
 
     def move_report(

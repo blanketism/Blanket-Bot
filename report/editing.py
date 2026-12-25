@@ -100,9 +100,7 @@ class EditView(discord.ui.View):
         self.reporter = reporter
 
     # Don't change custom_id: buttons already posted use it.
-    @discord.ui.button(
-        label="Edit", style=discord.ButtonStyle.secondary, custom_id="errata:edit"
-    )
+    @discord.ui.button(label="Edit", style=discord.ButtonStyle.secondary, custom_id="errata:edit")
     async def edit(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         assert interaction.message is not None
         report = self.reporter.db.report_at(interaction.message.id)
@@ -169,6 +167,4 @@ async def confirm(
     """Turn the private reply into "Posted to ...", with an Edit button."""
     view = discord.ui.View(timeout=None)
     view.add_item(PrivateEditButton(report_id))
-    await interaction.edit_original_response(
-        content=posted_text(draft, link), embeds=[], view=view
-    )
+    await interaction.edit_original_response(content=posted_text(draft, link), embeds=[], view=view)

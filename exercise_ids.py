@@ -8,12 +8,8 @@ _START = r"(?<![\d.])"
 _END = r"(?!\.?\d)"
 
 _PATTERNS = {
-    "1B3": re.compile(
-        _START + r"(\d{1,2})\s*\.?\s*([A-Ga-g])\s*[.\-#]?\s*#?\s*(\d{1,3})" + _END
-    ),
-    "1.2.3": re.compile(
-        _START + r"(\d{1,2})\.(\d{1,2})\s*(?:\.|#|-|\s#?)\s*(\d{1,3})" + _END
-    ),
+    "1B3": re.compile(_START + r"(\d{1,2})\s*\.?\s*([A-Ga-g])\s*[.\-#]?\s*#?\s*(\d{1,3})" + _END),
+    "1.2.3": re.compile(_START + r"(\d{1,2})\.(\d{1,2})\s*(?:\.|#|-|\s#?)\s*(\d{1,3})" + _END),
     "1.2": re.compile(_START + r"(\d{1,2})\s*(?:\.|#|\s#)\s*(\d{1,3})" + _END),
 }
 

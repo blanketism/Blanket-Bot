@@ -86,9 +86,15 @@ class Database:
         )
         return [Report(**row) for row in rows]
 
-    def post(self, post_id: int) -> Post:
+    def find_post(self, post_id: int) -> Post | None:
         row = self.conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
-        return Post(**row)
+        return Post(**row) if row else None
+
+    def post(self, post_id: int) -> Post:
+        """A report's post, which always exists."""
+        post = self.find_post(post_id)
+        assert post is not None
+        return post
 
     def report(self, report_id: int) -> Report | None:
         row = self.conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()

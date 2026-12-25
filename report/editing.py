@@ -83,7 +83,11 @@ class EditForm(BaseForm):
         # Both are set, since the form is opened by a button on a message in the server.
         assert interaction.guild is not None and interaction.message is not None
         link = await reporter.edit(
-            interaction.guild, report, new, interaction.user.id, EditView(reporter)
+            interaction.guild,
+            report,
+            new,
+            interaction.user.id,
+            EditView(reporter),
         )
         if interaction.message.id != report.message_id:  # opened from a private message
             await confirm(interaction, new, report.id, link)

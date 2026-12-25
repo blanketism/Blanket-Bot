@@ -1,6 +1,7 @@
 """Everything done in the forum: posting, editing, moving and deleting reports."""
 
 import asyncio
+import logging
 from typing import Any, cast
 
 import discord
@@ -9,6 +10,8 @@ from config import Config
 from db import Database, Post, Report
 from report import messages
 from report.messages import Draft, report_embed
+
+log = logging.getLogger("errata")
 
 STATUS_TAGS = ("Open", "Resolved")
 
@@ -20,6 +23,7 @@ class Reporter:
         self.db = db
         # One report at a time, so two people can't create the same post at once.
         self.lock = asyncio.Lock()
+        self.outdated: set[int] = set()  # posts whose tags couldn't be updated yet
 
     def forum(self, guild: discord.Guild) -> discord.ForumChannel:
         for forum in guild.forums:
@@ -59,12 +63,14 @@ class Reporter:
         return (thread, reports) if thread else (None, [])
 
     # Hold self.lock while calling add or edit.
+    # Once a report is saved, later problems are only logged, so nobody sends it twice.
 
     async def add(
         self, guild: discord.Guild, user: discord.abc.User, draft: Draft, view: discord.ui.View
     ) -> tuple[int, str]:
         """Post and save a new report. Returns its id and link."""
-        thread, message = await self.send(guild, draft, user.id, view)
+        embed = report_embed(draft)
+        thread, message = await self.send(guild, draft, user.id, embed, view)
         report_id = self.db.add_report(
             book=draft.book,
             exercise=draft.exercise,
@@ -90,6 +96,7 @@ class Reporter:
         Discord goes first, since it's more likely to fail than the database.
         """
         post = self.db.post(report.post_id)
+        embed = report_embed(draft)
         moving = (draft.book, draft.exercise) != (post.book, post.exercise)
         if not moving or await self.rename(guild, post, draft):
             self.db.edit_report(
@@ -97,9 +104,11 @@ class Reporter:
             )
             if moving:
                 self.db.rename_post(post, draft.book, draft.exercise)
-            return await self.change_message(post, report.message_id, embed=report_embed(draft))
+            return await self.change_message(post, report.message_id, embed=embed, view=view)
 
-        thread, message = await self.send(guild, draft, report.reporter_id, view)
+        thread, message = await self.send(
+            guild, draft, report.reporter_id, embed, view, is_open=report.status == "open"
+        )
         self.db.edit_report(report.id, kind=draft.kind, details=draft.details, editor_id=editor_id)
         self.db.move_report(
             report.id,
@@ -113,19 +122,29 @@ class Reporter:
             await self.change_message(post, report.message_id, content=text, embed=None, view=None)
         except discord.NotFound:
             pass  # deleted by hand
-        await self.lock_if_empty(post)
+        await self.update_post(post)
+        if report.status != "open":
+            moved = self.db.report(report.id)
+            assert moved is not None
+            await self.update_post(self.db.post(moved.post_id))
         return message.jump_url
 
     async def send(
-        self, guild: discord.Guild, draft: Draft, reporter_id: int, view: discord.ui.View
+        self,
+        guild: discord.Guild,
+        draft: Draft,
+        reporter_id: int,
+        embed: discord.Embed,
+        view: discord.ui.View,
+        *,
+        is_open: bool = True,
     ) -> tuple[discord.Thread, discord.Message]:
-        """Post a report on Discord without saving it."""
+        """Post a report on Discord without saving it. An open one reopens its post."""
         forum = self.forum(guild)
         thread = await self.find_post(forum, draft)
         content = messages.reported_text(reporter_id)
-        embed = report_embed(draft)
         mentions = discord.AllowedMentions(users=[discord.Object(reporter_id)])
-        wanted = {draft.book.lower(), "open"}
+        wanted = {draft.book.lower(), "open" if is_open else "resolved"}
         tags = [t for t in forum.available_tags if t.name.lower() in wanted]
 
         if thread is None:
@@ -137,7 +156,10 @@ class Reporter:
                 applied_tags=tags,
                 allowed_mentions=mentions,
             )
-        if thread.archived or thread.locked or set(thread.applied_tags) != set(tags):
+        if not is_open:
+            if thread.archived:
+                await thread.edit(archived=False)
+        elif thread.archived or thread.locked or set(thread.applied_tags) != set(tags):
             await thread.edit(archived=False, locked=False, applied_tags=tags)
         message = await thread.send(content, embed=embed, view=view, allowed_mentions=mentions)
         return thread, message
@@ -169,16 +191,39 @@ class Reporter:
         await message.edit(**changes)
         return message.jump_url
 
-    async def lock_if_empty(self, post: Post) -> None:
-        """Lock a post that has no reports left, and take off its Open tag."""
-        if self.db.reports(post.book, post.exercise):
-            return
+    async def update_post(self, post: Post) -> None:
+        """Set a post's tags and lock from its reports: Open, or Resolved and locked.
+
+        A post with no reports left is locked with only its book's tag.
+        """
+        reports = self.db.reports(post.book, post.exercise)
+        is_open = any(r.status == "open" for r in reports)
+        wanted = {post.book.lower()}
+        if reports:
+            wanted.add("open" if is_open else "resolved")
         try:
             thread = await self.fetch_thread(post.thread_id)
+            forum = self.forum(thread.guild)
+            tags = [t for t in forum.available_tags if t.name.lower() in wanted]
+            if thread.locked == is_open or set(thread.applied_tags) != set(tags):
+                await thread.edit(archived=False, locked=not is_open, applied_tags=tags)
         except discord.NotFound:
-            return  # deleted by hand
-        tags = [t for t in thread.applied_tags if t.name.lower() != "open"]
-        await thread.edit(archived=False, locked=True, applied_tags=tags)
+            pass  # deleted by hand
+        except Exception as e:
+            log.warning("Couldn't update the tags of %s %s: %s", post.book, post.exercise, e)
+            self.outdated.add(post.id)
+            return
+        self.outdated.discard(post.id)
+
+    async def catch_up(self) -> None:
+        """Retry what failed."""
+        async with self.lock:
+            for post_id in list(self.outdated):
+                post = self.db.find_post(post_id)
+                if post is None or not post.thread_id:  # renamed since
+                    self.outdated.discard(post_id)
+                else:
+                    await self.update_post(post)
 
     async def message_deleted(self, message_id: int) -> None:
         """Handle a message deleted by hand, which may not be a report."""
@@ -186,7 +231,7 @@ class Reporter:
             report = self.db.report_at(message_id)
             if report is not None and report.status != "deleted":
                 self.db.delete_report(report.id)
-                await self.lock_if_empty(self.db.post(report.post_id))
+                await self.update_post(self.db.post(report.post_id))
 
     async def post_deleted(self, thread_id: int) -> None:
         """Handle a forum post deleted by hand."""

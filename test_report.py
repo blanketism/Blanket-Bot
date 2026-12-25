@@ -10,7 +10,12 @@ import discord
 import bot
 from config import load_config
 from db import Database
-from report.editing import EditForm, EditView, PrivateEditButton, editable_fields
+from report.editing import (
+    EditForm,
+    EditView,
+    PrivateEditButton,
+    editable_fields,
+)
 from report.form import ExistingPostView, ReportForm, TryAgainView, submit
 from report.forum import Reporter
 from report.messages import Draft
@@ -95,12 +100,13 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
     async def fetch(self, id):
         for t in self.forum.threads:
             if t.id == id:
+                t.guild = self.guild
                 return t
         raise discord.NotFound(NS(status=404, reason="gone"), "gone")
 
-    async def send(self, exercise, who=1, details="wrong sign", book="Axler"):
+    async def send(self, exercise, who=1, details="wrong sign", book="Axler", kind="typo"):
         i = interaction(self.guild, user(who))
-        await submit(self.reporter, i, Draft(book, exercise, "typo", details))
+        await submit(self.reporter, i, Draft(book, exercise, kind, details))
         return i
 
     async def test_new_exercise_gets_a_tagged_post(self):
@@ -568,6 +574,74 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(limit.remaining, 0)
         with self.assertRaises(discord.RateLimited):
             await limit.acquire()
+
+    async def set_status(self, report, status):
+        self.db.conn.execute("UPDATE reports SET status = ? WHERE id = ?", (status, report.id))
+        await self.reporter.update_post(self.db.post(report.post_id))
+
+    async def add_second(self, who=2, kind="typo"):
+        i = await self.send("2C17", who=who, kind=kind)
+        view = i.edit_original_response.call_args.kwargs["view"]
+        await view.add.callback(interaction(self.guild, user(who)))
+
+    def tags(self, thread):
+        return {t.name for t in thread.applied_tags}
+
+    async def test_post_is_resolved_once_every_report_is(self):
+        await self.send("2C17")
+        await self.add_second()
+        [thread] = self.forum.threads
+        first, second = self.db.reports("Axler", "2C17")
+        await self.set_status(first, "accepted")
+        self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
+        await self.set_status(second, "rejected")
+        self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
+        await self.set_status(second, "open")
+        self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
+
+    async def test_tags_that_could_not_be_set_are_retried(self):
+        await self.send("2C17")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+        real, thread.edit = thread.edit, AsyncMock(side_effect=discord.RateLimited(500))
+        await self.set_status(report, "accepted")
+        self.assertEqual(self.db.report(report.id).status, "accepted")
+        self.assertFalse(thread.locked)
+        thread.edit = real
+        await self.reporter.catch_up()
+        self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
+        self.assertEqual(self.reporter.outdated, set())
+
+    async def test_deleting_the_last_open_report_resolves_the_post(self):
+        await self.send("2C17")
+        await self.add_second()
+        [thread] = self.forum.threads
+        first, second = self.db.reports("Axler", "2C17")
+        await self.set_status(first, "accepted")
+        await self.reporter.message_deleted(second.message_id)
+        self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
+
+    async def test_moving_a_finished_report_does_not_open_its_new_post(self):
+        await self.send("2C17")
+        await self.add_second()
+        first = self.db.reports("Axler", "2C17")[0]
+        await self.set_status(first, "accepted")
+        owner = self.reporter.config.owner_id
+        for exercise in ("2C18", "2C19"):
+            if exercise == "2C19":  # this time, onto a post with an open report
+                await self.send("2C19", who=3)
+                await self.send("2C18", who=3)
+                view = EditView(self.reporter)
+                draft = Draft("Axler", "2C18", "typo", "another")
+                await self.reporter.add(self.guild, user(3), draft, view)
+            report = self.db.report(first.id)
+            form = (await self.press_edit(report, owner)).response.send_modal.call_args.args[0]
+            await self.submit_edit(form, report, owner, "typo", "", exercise=exercise)
+            self.assertEqual(self.db.report(first.id).status, "accepted")
+            thread = next(t for t in self.forum.threads if t.name == f"Axler {exercise}")
+            if exercise == "2C18":
+                self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
+            else:
+                self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
 
 
 if __name__ == "__main__":

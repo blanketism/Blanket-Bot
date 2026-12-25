@@ -8,6 +8,7 @@ import sys
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
 import ratelimits
 from config import ROOT, Config, load_config, load_token
@@ -49,7 +50,12 @@ class ErrataBot(discord.Client):
         await self.tree.sync(guild=guild)
         for problem in self.problems(guild):
             log.warning(problem)
+        self.catch_up.start()
         log.info("Ready as %s in %s", self.user, guild.name)
+
+    @tasks.loop(minutes=10)
+    async def catch_up(self) -> None:
+        await self.reporter.catch_up()
 
     # These only arrive while the bot is running. If it misses a deleted post, save_post in db.py
     # catches up when the exercise is next reported.

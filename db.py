@@ -21,16 +21,18 @@ CREATE TABLE IF NOT EXISTS reports (
     details       TEXT NOT NULL,
     reporter_id   INTEGER NOT NULL,
     reporter_name TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'open',             -- open, resolved, rejected
+    status        TEXT NOT NULL DEFAULT 'open',             -- open, resolved, rejected, deleted
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS edits (
-    id          INTEGER PRIMARY KEY,
-    report_id   INTEGER NOT NULL REFERENCES reports (id),
-    old_kind    TEXT NOT NULL,
-    old_details TEXT NOT NULL,
-    editor_id   INTEGER NOT NULL,
-    edited_at   TEXT NOT NULL
+    id           INTEGER PRIMARY KEY,
+    report_id    INTEGER NOT NULL REFERENCES reports (id),
+    old_book     TEXT NOT NULL,
+    old_exercise TEXT NOT NULL,
+    old_kind     TEXT NOT NULL,
+    old_details  TEXT NOT NULL,
+    editor_id    INTEGER NOT NULL,
+    edited_at    TEXT NOT NULL
 );
 """
 
@@ -79,7 +81,7 @@ class Database:
     def reports(self, book: str, exercise: str) -> list[Report]:
         rows = self.conn.execute(
             "SELECT reports.* FROM reports JOIN posts ON posts.id = reports.post_id"
-            " WHERE book = ? AND exercise = ? ORDER BY reports.id",
+            " WHERE book = ? AND exercise = ? AND status != 'deleted' ORDER BY reports.id",
             (book, exercise),
         )
         return [Report(**row) for row in rows]
@@ -98,6 +100,22 @@ class Database:
         ).fetchone()
         return Report(**row) if row else None
 
+    def save_post(self, book: str, exercise: str, thread_id: int) -> int:
+        """Save an exercise's post, or update it if there is one. Returns the post's id."""
+        # The thread only changes if the old post was deleted by hand, and its reports with it.
+        self.conn.execute(
+            "UPDATE reports SET status = 'deleted' WHERE post_id ="
+            " (SELECT id FROM posts WHERE book = ? AND exercise = ? AND thread_id != ?)",
+            (book, exercise, thread_id),
+        )
+        rows = self.conn.execute(
+            "INSERT INTO posts (book, exercise, thread_id) VALUES (?, ?, ?)"
+            " ON CONFLICT (book, exercise) DO UPDATE SET thread_id = excluded.thread_id"
+            " RETURNING id",
+            (book, exercise, thread_id),
+        ).fetchall()
+        return rows[0]["id"]
+
     def add_report(
         self,
         *,
@@ -112,17 +130,12 @@ class Database:
     ) -> int:
         """Save a report, and its post if the exercise is new. Returns the report's id."""
         with self.conn:
-            # A deleted post is replaced by a new one, so the thread can change.
-            self.conn.execute(
-                "INSERT INTO posts (book, exercise, thread_id) VALUES (?, ?, ?)"
-                " ON CONFLICT (book, exercise) DO UPDATE SET thread_id = excluded.thread_id",
-                (book, exercise, thread_id),
-            )
+            post_id = self.save_post(book, exercise, thread_id)
             cursor = self.conn.execute(
                 "INSERT INTO reports"
                 " (post_id, message_id, kind, details, reporter_id, reporter_name, created_at)"
-                " SELECT id, ?, ?, ?, ?, ?, ? FROM posts WHERE book = ? AND exercise = ?",
-                (message_id, kind, details, reporter_id, reporter_name, now(), book, exercise),
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (post_id, message_id, kind, details, reporter_id, reporter_name, now()),
             )
         assert cursor.lastrowid is not None  # always set after an insert
         return cursor.lastrowid
@@ -131,11 +144,46 @@ class Database:
         """Change a report, keeping the old version in edits."""
         with self.conn:
             self.conn.execute(
-                "INSERT INTO edits (report_id, old_kind, old_details, editor_id, edited_at)"
-                " SELECT id, kind, details, ?, ? FROM reports WHERE id = ?",
+                "INSERT INTO edits"
+                " (report_id, old_book, old_exercise, old_kind, old_details, editor_id, edited_at)"
+                " SELECT reports.id, book, exercise, kind, details, ?, ?"
+                " FROM reports JOIN posts ON posts.id = reports.post_id WHERE reports.id = ?",
                 (editor_id, now(), report_id),
             )
             self.conn.execute(
                 "UPDATE reports SET kind = ?, details = ? WHERE id = ?",
                 (kind, details, report_id),
+            )
+
+    def delete_report(self, report_id: int) -> None:
+        """Mark a report as deleted. Its text is kept, but it no longer counts."""
+        with self.conn:
+            self.conn.execute("UPDATE reports SET status = 'deleted' WHERE id = ?", (report_id,))
+
+    def delete_reports_in(self, thread_id: int) -> None:
+        """Mark every report in a forum post as deleted."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE reports SET status = 'deleted' WHERE post_id IN"
+                " (SELECT id FROM posts WHERE thread_id = ?)",
+                (thread_id,),
+            )
+
+    def rename_post(self, post: Post, book: str, exercise: str) -> None:
+        """Give a post and its reports to another exercise."""
+        with self.conn:
+            new_id = self.save_post(book, exercise, post.thread_id)
+            self.conn.execute(
+                "UPDATE reports SET post_id = ? WHERE post_id = ?", (new_id, post.id)
+            )
+            self.conn.execute("DELETE FROM posts WHERE id = ?", (post.id,))
+
+    def move_report(
+        self, report_id: int, *, book: str, exercise: str, thread_id: int, message_id: int
+    ) -> None:
+        """Give one report to another exercise, where it was reposted as message_id."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE reports SET post_id = ?, message_id = ? WHERE id = ?",
+                (self.save_post(book, exercise, thread_id), message_id, report_id),
             )

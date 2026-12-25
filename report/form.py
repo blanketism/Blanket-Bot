@@ -11,6 +11,7 @@ from report.messages import (
     Draft,
     existing_embeds,
     existing_text,
+    needs_ready_button,
     own_embed,
     unreadable_text,
 )
@@ -28,13 +29,15 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
     draft.exercise = exercise
 
     await interaction.response.defer(ephemeral=True, thinking=True)
+    ready = not needs_ready_button(draft.kind)
     posted = None
     async with reporter.lock:
         thread, reports = await reporter.find_existing(guild, draft)
         if thread is None:
-            posted = await reporter.add(guild, interaction.user, draft, ReportView(reporter))
+            view = ReportView(reporter, ready=ready)
+            posted = await reporter.add(guild, interaction.user, draft, view)
     if posted is not None:
-        await confirm(interaction, draft, *posted)
+        await confirm(interaction, draft, *posted, ready=ready)
         return
     assert thread is not None
 
@@ -98,11 +101,12 @@ class ExistingPostView(discord.ui.View):
         assert guild is not None  # the button is only in a server
         self.stop()
         await interaction.response.edit_message(view=None)
+        ready = not needs_ready_button(self.draft.kind)
         async with self.reporter.lock:
             posted = await self.reporter.add(
-                guild, interaction.user, self.draft, ReportView(self.reporter)
+                guild, interaction.user, self.draft, ReportView(self.reporter, ready=ready)
             )
-        await confirm(interaction, self.draft, *posted)
+        await confirm(interaction, self.draft, *posted, ready=ready)
 
     @discord.ui.button(label=messages.ALREADY_COVERED, style=discord.ButtonStyle.secondary)
     async def covered(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

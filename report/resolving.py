@@ -1,4 +1,4 @@
-"""What the Resolve button does."""
+"""What the Resolve and Ready for review buttons do."""
 
 from collections.abc import Callable
 
@@ -79,3 +79,22 @@ class ResolveForm(discord.ui.Modal):
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         await explain_failure(interaction, error, self.note.value, messages.RESULT_FAILED)
+
+
+async def mark_ready(
+    reporter: Reporter,
+    interaction: discord.Interaction,
+    report: Report | None,
+    view: discord.ui.View,
+) -> None:
+    if report is None:
+        await tell(interaction, messages.NOT_FOUND)
+        return
+    if interaction.user.id not in (report.reporter_id, reporter.config.owner_id):
+        await tell(interaction, messages.ONLY_REPORTER_READY)
+        return
+    await interaction.response.defer()
+    async with reporter.lock:
+        report = reporter.db.report(report.id)  # it may have changed
+        if report is not None and report.status == "open" and not report.ready:
+            await reporter.mark_ready(report, view)

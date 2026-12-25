@@ -10,13 +10,13 @@ from exercise_ids import single_id
 from report import messages
 from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
-from report.messages import Draft, posted_text, unreadable_text
-from report.resolving import open_resolve_form
+from report.messages import Draft, needs_ready_button, posted_text, unreadable_text
+from report.resolving import mark_ready, open_resolve_form
 
 log = logging.getLogger("errata")
 
 # Add 1 when the buttons on reports change, so update_buttons runs again.
-BUTTONS_VERSION = 1
+BUTTONS_VERSION = 2
 
 
 def editable_fields(report: Report, user_id: int, owner_id: int) -> set[str]:
@@ -89,15 +89,16 @@ class EditForm(BaseForm):
 
         # Both are set, since the form is opened by a button on a message in the server.
         assert interaction.guild is not None and interaction.message is not None
+        ready = report.ready or not needs_ready_button(new.kind)
         link = await reporter.edit(
             interaction.guild,
             report,
             new,
             interaction.user.id,
-            ReportView(reporter, finished=report.status != "open"),
+            ReportView(reporter, ready=ready, finished=report.status != "open"),
         )
         if interaction.message.id != report.message_id:  # opened from a private message
-            await confirm(interaction, new, report.id, link)
+            await confirm(interaction, new, report.id, link, ready=ready)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         details = self.details.value if self.show_details else None
@@ -107,11 +108,16 @@ class EditForm(BaseForm):
 
 
 class ReportView(discord.ui.View):
-    """The buttons on a public report. A finished one only has Change result."""
+    """The buttons on a public report.
 
-    def __init__(self, reporter: Reporter, *, finished: bool = False):
+    Ready for review goes away once pressed. A finished report only has Change result.
+    """
+
+    def __init__(self, reporter: Reporter, *, ready: bool, finished: bool = False):
         super().__init__(timeout=None)
         self.reporter = reporter
+        if ready or finished:
+            self.remove_item(self.mark_ready)
         if finished:
             self.remove_item(self.edit)
             self.resolve.label = messages.CHANGE_RESULT
@@ -121,6 +127,13 @@ class ReportView(discord.ui.View):
         return self.reporter.db.report_at(interaction.message.id)
 
     # Don't change any custom_id: buttons already posted use them.
+    @discord.ui.button(
+        label=messages.READY, style=discord.ButtonStyle.success, custom_id="errata:ready"
+    )
+    async def mark_ready(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        view = ReportView(self.reporter, ready=True)
+        await mark_ready(self.reporter, interaction, self.find_report(interaction), view)
+
     @discord.ui.button(
         label=messages.EDIT, style=discord.ButtonStyle.secondary, custom_id="errata:edit"
     )
@@ -132,7 +145,7 @@ class ReportView(discord.ui.View):
     )
     async def resolve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         def view_for(status: str) -> ReportView:
-            return ReportView(self.reporter, finished=status != "open")
+            return ReportView(self.reporter, ready=True, finished=status != "open")
 
         await open_resolve_form(self.reporter, interaction, self.find_report(interaction), view_for)
 
@@ -149,7 +162,8 @@ async def update_buttons(reporter: Reporter) -> None:
     failed = False
     async with reporter.lock:
         for report in reporter.db.all_reports():
-            view = ReportView(reporter, finished=report.status != "open")
+            finished = report.status != "open"
+            view = ReportView(reporter, ready=report.ready, finished=finished)
             try:
                 await reporter.change_message(
                     reporter.db.post(report.post_id), report.message_id, view=view
@@ -218,9 +232,11 @@ class PrivateEditButton(
 
 
 async def confirm(
-    interaction: discord.Interaction, draft: Draft, report_id: int, link: str
+    interaction: discord.Interaction, draft: Draft, report_id: int, link: str, *, ready: bool
 ) -> None:
     """Turn the private reply into "Posted to ...", with an Edit button."""
     view = discord.ui.View(timeout=None)
     view.add_item(PrivateEditButton(report_id))
-    await interaction.edit_original_response(content=posted_text(draft, link), embeds=[], view=view)
+    await interaction.edit_original_response(
+        content=posted_text(draft, link, ready), embeds=[], view=view
+    )

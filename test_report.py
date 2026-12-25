@@ -1,5 +1,6 @@
 """Offline tests, with a stand-in for Discord. Run: python -m unittest"""
 
+import datetime as dt
 import logging
 import sqlite3
 import tempfile
@@ -231,7 +232,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def press_edit(self, report, who):
         i = self.on_message(report, who)
-        await ReportView(self.reporter).edit.callback(i)
+        await ReportView(self.reporter, ready=False).edit.callback(i)
         return i
 
     async def submit_edit(self, form, report, who, kind, details, book="Axler", exercise="2C17"):
@@ -629,7 +630,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
     async def resolve(self, report, status, note="", who=None):
         who = who or self.reporter.config.owner_id
         press = self.on_message(report, who)
-        await ReportView(self.reporter).resolve.callback(press)
+        await ReportView(self.reporter, ready=False).resolve.callback(press)
         if not press.response.send_modal.called:
             return press
         form = press.response.send_modal.call_args.args[0]
@@ -765,7 +766,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
             if exercise == "2C19":  # this time, onto a post with an open report
                 await self.send("2C19", who=3)
                 await self.send("2C18", who=3)
-                view = ReportView(self.reporter)
+                view = ReportView(self.reporter, ready=True)
                 draft = Draft("Axler", "2C18", "typo", "another")
                 await self.reporter.add(self.guild, user(3), draft, view)
             report = self.db.report(first.id)
@@ -778,9 +779,14 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
 
-    # The to-do channel
+    # The to-do channel and Ready for review
 
-    async def test_reports_are_listed_until_resolved(self):
+    async def press_ready(self, report, who=1):
+        i = self.on_message(report, who)
+        await ReportView(self.reporter, ready=False).mark_ready.callback(i)
+        return i
+
+    async def test_typos_are_listed_until_resolved(self):
         await self.send("2C17")
         [report] = self.db.reports("Axler", "2C17")
         [text] = self.todo.texts()
@@ -795,6 +801,39 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.todo.texts()), 1)
         await self.reporter.message_deleted(report.message_id)
         self.assertEqual(self.todo.texts(), [])
+
+    async def test_other_reports_wait_until_ready(self):
+        i = await self.send("2C17", kind="logic")
+        self.assertIn("Ready for review", i.edit_original_response.call_args.kwargs["content"])
+        [report] = self.db.reports("Axler", "2C17")
+        await self.reporter.catch_up()
+        await self.press_ready(report, who=2)  # a stranger
+        self.assertEqual(self.todo.texts(), [])
+        await self.press_ready(report)
+        self.assertEqual(len(self.todo.texts()), 1)
+        changes = self.forum.threads[0].messages[report.message_id]
+        self.assertEqual(changes["embed"].footer.text, "Ready for review")
+        self.assertEqual([b.label for b in changes["view"].children], ["Edit", "Resolve"])
+
+    async def test_forgotten_reports_are_listed_after_a_day(self):
+        await self.send("2C17", kind="logic")
+        [report] = self.db.reports("Axler", "2C17")
+        old = dt.datetime.now(dt.UTC) - dt.timedelta(hours=25)
+        self.db.conn.execute("UPDATE reports SET created_at = ?", (old.isoformat(),))
+        await self.reporter.catch_up()
+        await self.reporter.catch_up()  # listed once, not every time
+        [entry] = self.todo.entries.values()
+        self.assertIn("Not marked ready", entry["embed"].footer.text)
+        await self.press_ready(report)
+        [entry] = self.todo.entries.values()
+        self.assertIsNone(entry["embed"].footer.text)
+
+    async def test_changing_the_type_to_a_typo_makes_it_ready(self):
+        await self.send("2C17", kind="logic")
+        [report] = self.db.reports("Axler", "2C17")
+        form = (await self.press_edit(report, 1)).response.send_modal.call_args.args[0]
+        await self.submit_edit(form, report, 1, "typo", "wrong sign")
+        self.assertEqual(len(self.todo.texts()), 1)
 
     async def test_todo_problems_do_not_fail_a_report(self):
         real, self.todo.send = self.todo.send, AsyncMock(side_effect=discord.RateLimited(500))
@@ -814,7 +853,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def press_resolve(self, report):
         i = self.on_message(report, self.reporter.config.owner_id)
-        await ReportView(self.reporter).resolve.callback(i)
+        await ReportView(self.reporter, ready=False).resolve.callback(i)
         return i
 
     async def test_old_reports_get_the_current_buttons_once(self):
@@ -844,7 +883,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
                 db = Database(path)
                 report = db.report(1)
                 db.close()
-                self.assertEqual((report.note, report.todo_id), ("", None))
+                self.assertEqual((report.note, report.ready, report.todo_id), ("", 1, None))
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS reports (
     status        TEXT NOT NULL DEFAULT 'open',             -- open, accepted, rejected, deleted
     created_at    TEXT NOT NULL,
     note          TEXT NOT NULL DEFAULT '',                 -- blanket's note on the result
+    ready         INTEGER NOT NULL DEFAULT 1,               -- 0 while it's still being written
     todo_id       INTEGER                                   -- its message in the to-do channel
 );
 CREATE TABLE IF NOT EXISTS edits (
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS edits (
 # Columns added later, for databases that don't have them yet.
 NEW_COLUMNS = {
     "note": "TEXT NOT NULL DEFAULT ''",
+    "ready": "INTEGER NOT NULL DEFAULT 1",
     "todo_id": "INTEGER",
 }
 
@@ -65,6 +67,7 @@ class Report:
     status: str
     created_at: str
     note: str
+    ready: bool  # 0 or 1 in the database
     todo_id: int | None
 
 
@@ -165,15 +168,16 @@ class Database:
         details: str,
         reporter_id: int,
         reporter_name: str,
+        ready: bool,
     ) -> int:
         """Save a report, and its post if the exercise is new. Returns the report's id."""
         with self.conn:
             post_id = self.save_post(book, exercise, thread_id)
             cursor = self.conn.execute(
                 "INSERT INTO reports"
-                " (post_id, message_id, kind, details, reporter_id, reporter_name, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (post_id, message_id, kind, details, reporter_id, reporter_name, now()),
+                " (post_id, message_id, kind, details, reporter_id, reporter_name, ready,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (post_id, message_id, kind, details, reporter_id, reporter_name, ready, now()),
             )
         assert cursor.lastrowid is not None  # always set after an insert
         return cursor.lastrowid
@@ -194,12 +198,16 @@ class Database:
             )
 
     def set_result(self, report_id: int, status: str, note: str) -> None:
-        """Accept, reject or reopen a report."""
+        """Accept, reject or reopen a report. This also marks it ready."""
         with self.conn:
             self.conn.execute(
-                "UPDATE reports SET status = ?, note = ? WHERE id = ?",
+                "UPDATE reports SET status = ?, note = ?, ready = 1 WHERE id = ?",
                 (status, note, report_id),
             )
+
+    def set_ready(self, report_id: int) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE reports SET ready = 1 WHERE id = ?", (report_id,))
 
     def set_todo(self, report_id: int, todo_id: int | None) -> None:
         with self.conn:

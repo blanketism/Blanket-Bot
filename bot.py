@@ -35,7 +35,7 @@ class ErrataBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.add_view(PanelView(self.reporter))
-        self.add_view(ReportView(self.reporter))
+        self.add_view(ReportView(self.reporter, ready=False))  # all of its buttons
         self.add_dynamic_items(PrivateEditButton)
 
     async def on_ready(self) -> None:

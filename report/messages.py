@@ -9,6 +9,7 @@ from db import Post, Report
 
 # Buttons
 REPORT = "Report Error"
+READY = "Ready for review"
 EDIT = "Edit"
 RESOLVE = "Resolve"
 CHANGE_RESULT = "Change result"
@@ -36,6 +37,7 @@ NOTE_HELP = "Optional. Everyone can see it."
 # Refusals
 ONLY_BLANKET = "Only blanket can use this."
 ONLY_REPORTER_EDITS = "Only the person who reported this can edit it."
+ONLY_REPORTER_READY = "Only the person who reported this can mark it ready."
 NOT_FOUND = "I can't find this report anymore. Please tell blanket."
 GONE = "I can't find this report anymore."
 DELETED_MEANWHILE = "This report was deleted, so nothing was changed."
@@ -132,10 +134,19 @@ def moved_text(title: str, link: str) -> str:
     return f"Moved to [{title}]({link})."
 
 
-def report_embed(kind: str, details: str, *, status: str = "open", note: str = "") -> discord.Embed:
+def needs_ready_button(kind: str) -> bool:
+    """Whether this type has a "Ready for review" button."""
+    return kind != "typo"
+
+
+def report_embed(
+    kind: str, details: str, *, status: str = "open", note: str = "", ready: bool = True
+) -> discord.Embed:
     embed = discord.Embed(title=KINDS[kind][0], description=details)
     if status in RESULTS:
         embed.add_field(name=f"{RESULTS[status][kind]}.", value=note or "Thanks for the report!")
+    elif needs_ready_button(kind):
+        embed.set_footer(text=READY if ready else "Still being written")
     return embed
 
 
@@ -153,7 +164,10 @@ def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discor
     link = f"https://discord.com/channels/{guild_id}/{post.thread_id}/{report.message_id}"
     name = discord.utils.escape_markdown(report.reporter_name)
     text = f"**[{post.book} {post.exercise}]({link})**: {KINDS[report.kind][0]} from {name}"
-    return text, discord.Embed(description=shorten(report.details, 250))
+    embed = discord.Embed(description=shorten(report.details, 250))
+    if not report.ready:
+        embed.set_footer(text="Not marked ready, but it's been a day")
+    return text, embed
 
 
 def own_embed(details: str) -> discord.Embed:
@@ -171,11 +185,14 @@ def unreadable_text(book: Book, exercise: str) -> str:
     )
 
 
-def posted_text(draft: Draft, link: str) -> str:
-    return (
+def posted_text(draft: Draft, link: str, ready: bool) -> str:
+    text = (
         f"Posted to **{draft.title}** as **{KINDS[draft.kind][0]}**. "
         f"Paste any extra details, screenshots, or long comments there: {link}"
     )
+    if not ready:
+        text += f"\nWhen you're done, press **{READY}** on your report."
+    return text
 
 
 def existing_text(draft: Draft, thread: discord.Thread, reports: list[Report]) -> str:

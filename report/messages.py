@@ -10,6 +10,8 @@ from db import Report
 # Buttons
 REPORT = "Report Error"
 EDIT = "Edit"
+RESOLVE = "Resolve"
+CHANGE_RESULT = "Change result"
 TRY_AGAIN = "Try again"
 ADD_REPORT = "Add my report"
 ALREADY_COVERED = "Already covered"
@@ -24,11 +26,19 @@ DETAILS_HELP = (
     "You can keep it brief, as longer ideas and screenshots can be added in the post next."
 )
 DETAILS_EXAMPLE = "e.g. “wrong sign in line 2” or “idea: use induction”"
+RESOLVE_TITLE = "Resolve Report"
+RESULT = "Result"
+RESULT_LABELS = {"accepted": "Accepted", "rejected": "Rejected", "open": "Reopen"}
+REOPEN_HELP = "Undo the result"
+NOTE = "Note"
+NOTE_HELP = "Optional. Everyone can see it."
 
 # Refusals
 ONLY_BLANKET = "Only blanket can use this."
 ONLY_REPORTER_EDITS = "Only the person who reported this can edit it."
 NOT_FOUND = "I can't find this report anymore. Please tell blanket."
+GONE = "I can't find this report anymore."
+DELETED_MEANWHILE = "This report was deleted, so nothing was changed."
 
 # Replies
 NOTHING_POSTED = "Nothing was posted."
@@ -39,6 +49,8 @@ TIMED_OUT = "This timed out, so nothing was posted. Your text is below if you wa
 # What went wrong, for rate_limit_text and failure_text
 REPORT_FAILED = "your report may not have been posted"
 EDIT_FAILED = "your edit may not have been saved"
+RESULT_FAILED = "the result may not have been saved"
+BUTTON_FAILED = "that may not have worked"
 
 # The /setup command
 SETUP_HELP = f"Post the {REPORT} button in this channel"
@@ -49,6 +61,19 @@ KINDS = {
     "typo": ("Typos/Stylistic", "e.g. spelling or formatting"),
     "logic": ("Logical Error", "the reasoning has a flaw or gap that invalidates it"),
     "alternative": ("Alternative Proof", "different approach that can use ideas outside the scope"),
+}
+# What a finished report says, by status and then type.
+RESULTS = {
+    "accepted": {
+        "typo": "Fixed in the manual",
+        "logic": "Fixed in the manual",
+        "alternative": "Added to the manual",
+    },
+    "rejected": {
+        "typo": "No change needed",
+        "logic": "No change needed",
+        "alternative": "Not added to the manual",
+    },
 }
 SHOWN_REPORTS = 5  # keeps the private reply short
 
@@ -95,7 +120,8 @@ def failure_text(problem: str) -> str:
 
 
 def not_editable_text(report: Report) -> str:
-    return f"This report is already {report.status}, so it can't be edited."
+    what = "was deleted" if report.status == "deleted" else "has already been handled"
+    return f"This report {what}, so it can't be edited."
 
 
 def reported_text(reporter_id: int) -> str:
@@ -106,8 +132,11 @@ def moved_text(title: str, link: str) -> str:
     return f"Moved to [{title}]({link})."
 
 
-def report_embed(draft: Draft) -> discord.Embed:
-    return discord.Embed(title=KINDS[draft.kind][0], description=draft.details)
+def report_embed(kind: str, details: str, *, status: str = "open", note: str = "") -> discord.Embed:
+    embed = discord.Embed(title=KINDS[kind][0], description=details)
+    if status in RESULTS:
+        embed.add_field(name=f"{RESULTS[status][kind]}.", value=note or "Thanks for the report!")
+    return embed
 
 
 def own_embed(details: str) -> discord.Embed:
@@ -141,10 +170,14 @@ def existing_text(draft: Draft, thread: discord.Thread, reports: list[Report]) -
     return text + "Has your issue already been reported? Nothing will be posted until you choose."
 
 
+def status_text(report: Report) -> str:
+    return RESULTS[report.status][report.kind] if report.status in RESULTS else report.status
+
+
 def existing_embeds(reports: list[Report], draft: Draft) -> list[discord.Embed]:
     embeds = [
         discord.Embed(
-            title=f"{KINDS[r.kind][0]} from {shorten(r.reporter_name, 32)} ({r.status})",
+            title=f"{KINDS[r.kind][0]} from {shorten(r.reporter_name, 32)} ({status_text(r)})",
             description=shorten(r.details, 250),
         )
         for r in reports[-SHOWN_REPORTS:]

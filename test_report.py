@@ -1,7 +1,10 @@
 """Offline tests, with a stand-in for Discord. Run: python -m unittest"""
 
 import logging
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
@@ -12,8 +15,8 @@ from config import load_config
 from db import Database
 from report.editing import (
     EditForm,
-    EditView,
     PrivateEditButton,
+    ReportView,
     editable_fields,
 )
 from report.form import ExistingPostView, ReportForm, TryAgainView, submit
@@ -190,7 +193,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def press_edit(self, report, who):
         i = self.on_message(report, who)
-        await EditView(self.reporter).edit.callback(i)
+        await ReportView(self.reporter).edit.callback(i)
         return i
 
     async def submit_edit(self, form, report, who, kind, details, book="Axler", exercise="2C17"):
@@ -575,14 +578,24 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(discord.RateLimited):
             await limit.acquire()
 
-    async def set_status(self, report, status):
-        self.db.conn.execute("UPDATE reports SET status = ? WHERE id = ?", (status, report.id))
-        await self.reporter.update_post(self.db.post(report.post_id))
+    # Resolving
 
     async def add_second(self, who=2, kind="typo"):
         i = await self.send("2C17", who=who, kind=kind)
         view = i.edit_original_response.call_args.kwargs["view"]
         await view.add.callback(interaction(self.guild, user(who)))
+
+    async def resolve(self, report, status, note="", who=None):
+        who = who or self.reporter.config.owner_id
+        press = self.on_message(report, who)
+        await ReportView(self.reporter).resolve.callback(press)
+        if not press.response.send_modal.called:
+            return press
+        form = press.response.send_modal.call_args.args[0]
+        form.result._values, form.note._value = [status], note
+        i = self.on_message(report, who)
+        await form.on_submit(i)
+        return i
 
     def tags(self, thread):
         return {t.name for t in thread.applied_tags}
@@ -592,18 +605,62 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.add_second()
         [thread] = self.forum.threads
         first, second = self.db.reports("Axler", "2C17")
-        await self.set_status(first, "accepted")
+        await self.resolve(first, "accepted")
         self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
-        await self.set_status(second, "rejected")
+        await self.resolve(second, "rejected", "It's fine as is.")
         self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
-        await self.set_status(second, "open")
+        shown = [thread.messages[r.message_id]["embed"].fields[0] for r in (first, second)]
+        self.assertEqual(shown[0].name, "Fixed in the manual.")
+        self.assertEqual((shown[1].name, shown[1].value), ("No change needed.", "It's fine as is."))
+        # Reopening undoes the result.
+        await self.resolve(second, "open")
         self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
+        self.assertEqual(thread.messages[second.message_id]["embed"].fields, [])
+
+    async def test_wording_depends_on_the_type(self):
+        await self.send("2C17", kind="alternative")
+        [report] = self.db.reports("Axler", "2C17")
+        for status, text in (
+            ("accepted", "Added to the manual."),
+            ("rejected", "Not added to the manual."),
+        ):
+            await self.resolve(report, status)
+            embed = self.forum.threads[0].messages[report.message_id]["embed"]
+            self.assertEqual(embed.fields[0].name, text)
+
+    async def test_finished_reports_only_have_change_result(self):
+        await self.send("2C17")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+
+        def buttons():
+            return [b.label for b in thread.messages[report.message_id]["view"].children]
+
+        for status in ("accepted", "rejected"):
+            await self.resolve(report, status)
+            self.assertEqual(buttons(), ["Change result"])
+        await self.resolve(report, "open")
+        self.assertEqual(buttons(), ["Edit", "Resolve"])
+
+    async def test_only_the_owner_can_resolve(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        i = await self.resolve(report, "accepted", who=1)
+        self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
+        self.assertEqual(self.db.report(report.id).status, "open")
+
+    async def test_failed_resolve_saves_nothing(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        self.reporter.change_message = AsyncMock(side_effect=discord.RateLimited(500))
+        with self.assertRaises(discord.RateLimited):
+            await self.resolve(report, "accepted")
+        self.assertEqual(self.db.report(report.id).status, "open")
 
     async def test_tags_that_could_not_be_set_are_retried(self):
         await self.send("2C17")
         [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
         real, thread.edit = thread.edit, AsyncMock(side_effect=discord.RateLimited(500))
-        await self.set_status(report, "accepted")
+        await self.resolve(report, "accepted")
         self.assertEqual(self.db.report(report.id).status, "accepted")
         self.assertFalse(thread.locked)
         thread.edit = real
@@ -616,7 +673,7 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.add_second()
         [thread] = self.forum.threads
         first, second = self.db.reports("Axler", "2C17")
-        await self.set_status(first, "accepted")
+        await self.resolve(first, "accepted")
         await self.reporter.message_deleted(second.message_id)
         self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
 
@@ -624,13 +681,13 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.send("2C17")
         await self.add_second()
         first = self.db.reports("Axler", "2C17")[0]
-        await self.set_status(first, "accepted")
+        await self.resolve(first, "accepted")
         owner = self.reporter.config.owner_id
         for exercise in ("2C18", "2C19"):
             if exercise == "2C19":  # this time, onto a post with an open report
                 await self.send("2C19", who=3)
                 await self.send("2C18", who=3)
-                view = EditView(self.reporter)
+                view = ReportView(self.reporter)
                 draft = Draft("Axler", "2C18", "typo", "another")
                 await self.reporter.add(self.guild, user(3), draft, view)
             report = self.db.report(first.id)
@@ -642,6 +699,37 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Resolved"}, True))
             else:
                 self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
+
+    async def test_resolve_form_fits_discords_limits(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        form = (await self.press_resolve(report)).response.send_modal.call_args.args[0]
+        for f in form.to_dict()["components"]:
+            self.assertLessEqual(len(f["label"]), 45)
+            self.assertLessEqual(len(f.get("description") or ""), 100)
+
+    async def press_resolve(self, report):
+        i = self.on_message(report, self.reporter.config.owner_id)
+        await ReportView(self.reporter).resolve.callback(i)
+        return i
+
+    async def test_old_database_is_upgraded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "old.db"
+            old = sqlite3.connect(path)
+            old.executescript(
+                "CREATE TABLE reports (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL,"
+                " message_id INTEGER NOT NULL, kind TEXT NOT NULL, details TEXT NOT NULL,"
+                " reporter_id INTEGER NOT NULL, reporter_name TEXT NOT NULL,"
+                " status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL);"
+                "INSERT INTO reports VALUES (1, 1, 2, 'logic', 'x', 3, 'y', 'open', 'z');"
+            )
+            old.close()
+            for _ in range(2):  # the second time, there's nothing to add
+                db = Database(path)
+                report = db.report(1)
+                db.close()
+                self.assertEqual(report.note, "")
 
 
 if __name__ == "__main__":

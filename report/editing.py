@@ -1,4 +1,4 @@
-"""The Edit buttons, their form, and who can use them."""
+"""The buttons on a report, and the edit form."""
 
 import re
 
@@ -10,6 +10,7 @@ from report import messages
 from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
 from report.messages import Draft, posted_text, unreadable_text
+from report.resolving import open_resolve_form
 
 
 def editable_fields(report: Report, user_id: int, owner_id: int) -> set[str]:
@@ -87,7 +88,7 @@ class EditForm(BaseForm):
             report,
             new,
             interaction.user.id,
-            EditView(reporter),
+            ReportView(reporter, finished=report.status != "open"),
         )
         if interaction.message.id != report.message_id:  # opened from a private message
             await confirm(interaction, new, report.id, link)
@@ -99,19 +100,40 @@ class EditForm(BaseForm):
         await explain_failure(interaction, error, details, problem, retry)
 
 
-class EditView(discord.ui.View):
-    def __init__(self, reporter: Reporter):
+class ReportView(discord.ui.View):
+    """The buttons on a public report. A finished one only has Change result."""
+
+    def __init__(self, reporter: Reporter, *, finished: bool = False):
         super().__init__(timeout=None)
         self.reporter = reporter
+        if finished:
+            self.remove_item(self.edit)
+            self.resolve.label = messages.CHANGE_RESULT
 
-    # Don't change custom_id: buttons already posted use it.
+    def find_report(self, interaction: discord.Interaction) -> Report | None:
+        assert interaction.message is not None
+        return self.reporter.db.report_at(interaction.message.id)
+
+    # Don't change any custom_id: buttons already posted use them.
     @discord.ui.button(
         label=messages.EDIT, style=discord.ButtonStyle.secondary, custom_id="errata:edit"
     )
     async def edit(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        assert interaction.message is not None
-        report = self.reporter.db.report_at(interaction.message.id)
-        await open_edit_form(self.reporter, interaction, report)
+        await open_edit_form(self.reporter, interaction, self.find_report(interaction))
+
+    @discord.ui.button(
+        label=messages.RESOLVE, style=discord.ButtonStyle.secondary, custom_id="errata:resolve"
+    )
+    async def resolve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        def view_for(status: str) -> ReportView:
+            return ReportView(self.reporter, finished=status != "open")
+
+        await open_resolve_form(self.reporter, interaction, self.find_report(interaction), view_for)
+
+    async def on_error(
+        self, interaction: discord.Interaction, error: Exception, _: discord.ui.Item
+    ) -> None:
+        await explain_failure(interaction, error, problem=messages.BUTTON_FAILED)
 
 
 async def open_edit_form(

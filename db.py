@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS reports (
     reporter_id   INTEGER NOT NULL,
     reporter_name TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'open',             -- open, accepted, rejected, deleted
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    note          TEXT NOT NULL DEFAULT ''                  -- blanket's note on the result
 );
 CREATE TABLE IF NOT EXISTS edits (
     id           INTEGER PRIMARY KEY,
@@ -35,6 +36,11 @@ CREATE TABLE IF NOT EXISTS edits (
     edited_at    TEXT NOT NULL
 );
 """
+
+# Columns added later, for databases that don't have them yet.
+NEW_COLUMNS = {
+    "note": "TEXT NOT NULL DEFAULT ''",
+}
 
 
 @dataclass
@@ -56,6 +62,7 @@ class Report:
     reporter_name: str
     status: str
     created_at: str
+    note: str
 
 
 def now() -> str:
@@ -68,6 +75,10 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        existing = {row["name"] for row in self.conn.execute("PRAGMA table_info(reports)")}
+        for name, definition in NEW_COLUMNS.items():
+            if name not in existing:
+                self.conn.execute(f"ALTER TABLE reports ADD COLUMN {name} {definition}")
 
     def close(self) -> None:
         self.conn.close()
@@ -159,6 +170,14 @@ class Database:
             self.conn.execute(
                 "UPDATE reports SET kind = ?, details = ? WHERE id = ?",
                 (kind, details, report_id),
+            )
+
+    def set_result(self, report_id: int, status: str, note: str) -> None:
+        """Accept, reject or reopen a report."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE reports SET status = ?, note = ? WHERE id = ?",
+                (status, note, report_id),
             )
 
     def delete_report(self, report_id: int) -> None:

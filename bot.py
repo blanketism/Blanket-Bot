@@ -14,7 +14,7 @@ import ratelimits
 from config import ROOT, Config, load_config, load_token
 from db import Database
 from report import messages
-from report.editing import EditView, PrivateEditButton
+from report.editing import PrivateEditButton, ReportView
 from report.form import PanelView
 from report.forum import STATUS_TAGS, Reporter
 
@@ -35,7 +35,7 @@ class ErrataBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.add_view(PanelView(self.reporter))
-        self.add_view(EditView(self.reporter))
+        self.add_view(ReportView(self.reporter))
         self.add_dynamic_items(PrivateEditButton)
 
     async def on_ready(self) -> None:

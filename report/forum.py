@@ -1,4 +1,4 @@
-"""Everything done in the forum: posting, editing, moving and deleting reports."""
+"""Everything done in the forum: posting, editing, moving, resolving and deleting reports."""
 
 import asyncio
 import logging
@@ -62,14 +62,14 @@ class Reporter:
         thread = await self.find_post(self.forum(guild), draft)
         return (thread, reports) if thread else (None, [])
 
-    # Hold self.lock while calling add or edit.
+    # Hold self.lock while calling add, edit or resolve.
     # Once a report is saved, later problems are only logged, so nobody sends it twice.
 
     async def add(
         self, guild: discord.Guild, user: discord.abc.User, draft: Draft, view: discord.ui.View
     ) -> tuple[int, str]:
         """Post and save a new report. Returns its id and link."""
-        embed = report_embed(draft)
+        embed = report_embed(draft.kind, draft.details)
         thread, message = await self.send(guild, draft, user.id, embed, view)
         report_id = self.db.add_report(
             book=draft.book,
@@ -96,7 +96,7 @@ class Reporter:
         Discord goes first, since it's more likely to fail than the database.
         """
         post = self.db.post(report.post_id)
-        embed = report_embed(draft)
+        embed = report_embed(draft.kind, draft.details, status=report.status, note=report.note)
         moving = (draft.book, draft.exercise) != (post.book, post.exercise)
         if not moving or await self.rename(guild, post, draft):
             self.db.edit_report(
@@ -128,6 +128,14 @@ class Reporter:
             assert moved is not None
             await self.update_post(self.db.post(moved.post_id))
         return message.jump_url
+
+    async def resolve(self, report: Report, status: str, note: str, view: discord.ui.View) -> None:
+        """Accept, reject or reopen a report."""
+        post = self.db.post(report.post_id)
+        embed = report_embed(report.kind, report.details, status=status, note=note)
+        await self.change_message(post, report.message_id, embed=embed, view=view)
+        self.db.set_result(report.id, status, note)
+        await self.update_post(post)
 
     async def send(
         self,

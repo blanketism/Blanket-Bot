@@ -52,8 +52,14 @@ class Reporter:
         return [t for t in forum.available_tags if t.name.lower() in wanted]
 
     async def add(
-        self, guild: discord.Guild, user: discord.abc.User, draft: Draft, exercise: str
+        self,
+        guild: discord.Guild,
+        user: discord.abc.User,
+        draft: Draft,
+        exercise: str,
+        view: discord.ui.View,
     ) -> discord.Message:
+        """Post and save a report. Hold self.lock while calling this."""
         book = self.config.book(draft.book)
         forum = self.forum(guild)
         thread = await self.post_for(forum, book, exercise)
@@ -66,6 +72,7 @@ class Reporter:
                 name=f"{book.tag} {exercise}",
                 content=content,
                 embed=embed,
+                view=view,
                 applied_tags=self.open_tags(forum, book),
                 allowed_mentions=mentions,
             )
@@ -73,7 +80,9 @@ class Reporter:
             tags = self.open_tags(forum, book)
             if thread.archived or thread.locked or set(thread.applied_tags) != set(tags):
                 await thread.edit(archived=False, locked=False, applied_tags=tags)
-            message = await thread.send(content, embed=embed, allowed_mentions=mentions)
+            message = await thread.send(
+                content, embed=embed, view=view, allowed_mentions=mentions
+            )
 
         self.db.add_report(
             book=book.tag,

@@ -1,26 +1,23 @@
-"""The "Report an error" button, its form, and the buttons that follow it."""
-
-import logging
+"""The "Report Error" button, its form, and the buttons that follow it."""
 
 import discord
 
 from exercise_ids import single_id
+from report.editing import EditView, private_edit_view
+from report.inputs import details_input, explain_failure, kind_select
 from report.messages import (
-    KINDS,
     Draft,
-    existing_reports_embeds,
-    existing_reports_text,
-    own_text_embed,
+    existing_embeds,
+    existing_text,
+    own_embed,
     posted_text,
     shorten,
 )
 from report.posting import Reporter
 
-log = logging.getLogger("errata")
-
 PANEL_TITLE = "Report Error"
 
-REPLY_TIMEOUT = 14 * 60 # Discord has a 15 minute limit for its temp tokens
+REPLY_TIMEOUT = 14 * 60  # Discord has a 15 minute limit for its temp tokens
 
 
 async def submit(
@@ -34,7 +31,7 @@ async def submit(
         await interaction.response.send_message(
             f"I can't read “{shorten(draft.exercise, 100)}” as one {book.tag} exercise number. "
             f"Write it like {book.numbering}. Nothing was posted.",
-            embed=own_text_embed(draft.details),
+            embed=own_embed(draft.details),
             view=TryAgainView(reporter, draft),
             ephemeral=True,
         )
@@ -45,32 +42,35 @@ async def submit(
         thread, reports = await reporter.existing(guild, book, exercise)
         message = None
         if thread is None:
-            message = await reporter.add(guild, interaction.user, draft, exercise)
+            message = await reporter.add(
+                guild, interaction.user, draft, exercise, EditView(reporter)
+            )
     if thread is None:
         assert message is not None
-        await interaction.edit_original_response(
-            content=posted_text(book, exercise, draft.kind, message)
-        )
+        await confirm(reporter, interaction, draft, exercise, message)
         return
 
     view = ExistingPostView(reporter, draft, exercise, interaction)
     await interaction.edit_original_response(
-        content=existing_reports_text(book, exercise, thread, reports),
-        embeds=existing_reports_embeds(reports) + [own_text_embed(draft.details)],
+        content=existing_text(book, exercise, thread, reports),
+        embeds=existing_embeds(reports) + [own_embed(draft.details)],
         view=view,
     )
 
 
-async def explain_failure(
-    interaction: discord.Interaction, error: Exception, details: str | None = None
+async def confirm(
+    reporter: Reporter,
+    interaction: discord.Interaction,
+    draft: Draft,
+    exercise: str,
+    message: discord.Message,
 ) -> None:
-    log.error("Report failed", exc_info=error)
-    embed = own_text_embed(details) if details else discord.utils.MISSING
-    text = "Something went wrong, and your report may not have been posted. Please tell blanket."
-    if interaction.response.is_done():
-        await interaction.followup.send(text, embed=embed, ephemeral=True)
-    else:
-        await interaction.response.send_message(text, embed=embed, ephemeral=True)
+    book = reporter.config.book(draft.book)
+    await interaction.edit_original_response(
+        content=posted_text(book, exercise, draft.kind, message.jump_url),
+        embeds=[],
+        view=private_edit_view(reporter, message),
+    )
 
 
 class ReportForm(discord.ui.Modal):
@@ -90,30 +90,16 @@ class ReportForm(discord.ui.Modal):
             default=draft.exercise if draft else None,
             max_length=30,
         )
-        self.kind = discord.ui.Select(
-            options=[
-                discord.SelectOption(
-                    label=name,
-                    value=kind,
-                    description=meaning,
-                    default=draft is not None and draft.kind == kind,
-                )
-                for kind, (name, meaning) in KINDS.items()
-            ]
-        )
-        self.details = discord.ui.TextInput(
-            style=discord.TextStyle.long,
-            placeholder="e.g. “wrong sign in line 2” or “idea: use induction”",
-            default=draft.details if draft else None,
-            max_length=500, # embeds usually have 4,000, but keep short for readability
-        )
+        self.kind = kind_select(draft.kind if draft else None)
+        self.details = details_input(draft.details if draft else None)
         self.add_item(discord.ui.Label(text="Book", component=self.book))
         self.add_item(discord.ui.Label(text="Exercise Number", component=self.exercise))
         self.add_item(discord.ui.Label(text="Submission Type", component=self.kind))
         self.add_item(
             discord.ui.Label(
                 text="Details",
-                description="You can keep it brief, as longer ideas and screenshots can be added in the post next.",
+                description="You can keep it brief, as longer ideas and screenshots "
+                "can be added in the post next.",
                 component=self.details,
             )
         )
@@ -138,6 +124,7 @@ class PanelView(discord.ui.View):
         super().__init__(timeout=None)
         self.reporter = reporter
 
+    # Don't change custom_id: buttons already posted use it.
     @discord.ui.button(
         label=PANEL_TITLE, style=discord.ButtonStyle.primary, custom_id="errata:report"
     )
@@ -177,12 +164,9 @@ class ExistingPostView(discord.ui.View):
         await interaction.response.edit_message(view=None)
         async with self.reporter.lock:
             message = await self.reporter.add(
-                guild, interaction.user, self.draft, self.exercise
+                guild, interaction.user, self.draft, self.exercise, EditView(self.reporter)
             )
-        book = self.reporter.config.book(self.draft.book)
-        await interaction.edit_original_response(
-            content=posted_text(book, self.exercise, self.draft.kind, message), embeds=[]
-        )
+        await confirm(self.reporter, interaction, self.draft, self.exercise, message)
 
     @discord.ui.button(label="Already covered", style=discord.ButtonStyle.secondary)
     async def covered(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
@@ -194,8 +178,9 @@ class ExistingPostView(discord.ui.View):
     async def on_timeout(self) -> None:
         try:
             await self.source.edit_original_response(
-                content="This timed out, so nothing was posted. Your text is below if you want to resend it.",
-                embeds=[own_text_embed(self.draft.details)],
+                content="This timed out, so nothing was posted. "
+                "Your text is below if you want to resend it.",
+                embeds=[own_embed(self.draft.details)],
                 view=None,
             )
         except discord.HTTPException:

@@ -11,6 +11,7 @@ from discord import app_commands
 
 from config import ROOT, Config, load_config, load_token
 from db import Database
+from report.editing import EditView, PrivateEditButton
 from report.form import PanelView
 from report.posting import STATUS_TAGS, Reporter
 
@@ -34,6 +35,8 @@ class ErrataBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.add_view(PanelView(self.reporter))
+        self.add_view(EditView(self.reporter))
+        self.add_dynamic_items(PrivateEditButton)
 
     async def on_ready(self) -> None:
         if self.started:  # on_ready runs again after a reconnect
@@ -69,16 +72,18 @@ class ErrataBot(discord.Client):
             return [*found, str(e)]
         tags = {t.name.lower() for t in forum.available_tags}
         wanted = [*(b.tag for b in self.config.books), *STATUS_TAGS]
-        found += [f"#{forum.name} has no tag '{name}'." for name in wanted if name.lower() not in tags]
+        found += [
+            f"#{forum.name} has no tag '{name}'." for name in wanted if name.lower() not in tags
+        ]
         return found
 
 
-@app_commands.command(description="Post the Report an error button in this channel")
-@app_commands.default_permissions()
+@app_commands.command(description="Post the Report Error button in this channel")
+@app_commands.default_permissions()  # empty: only admins see it
 @app_commands.guild_only()
 async def setup(interaction: discord.Interaction) -> None:
     bot, guild = interaction.client, interaction.guild
-    assert isinstance(bot, ErrataBot) and guild is not None  # guild_only
+    assert isinstance(bot, ErrataBot) and guild is not None
     if interaction.user.id != bot.config.owner_id:
         await interaction.response.send_message("Only blanket can use this.", ephemeral=True)
         return

@@ -10,6 +10,7 @@ import discord
 import bot
 from config import load_config
 from db import Database
+from report.editing import EditForm, EditView, PrivateEditButton, editable_fields
 from report.form import ExistingPostView, ReportForm, TryAgainView, submit
 from report.messages import Draft
 from report.posting import Reporter
@@ -122,6 +123,130 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({t.name for t in thread.applied_tags}, {"Axler", "Open"})
         self.assertEqual(thread.sent, 1)
         self.assertEqual(len(self.db.reports("Axler", "2C17")), 2)
+
+    async def test_editing_keeps_every_old_version(self):
+        await self.send("2C17", details="first")
+        await self.send("2C18", details="someone else's")
+        [report] = self.db.reports("Axler", "2C17")
+        self.db.edit_report(report.id, kind="logic", details="second", editor_id=1)
+        self.db.edit_report(report.id, kind="logic", details="third", editor_id=1)
+        [report] = self.db.reports("Axler", "2C17")
+        self.assertEqual((report.kind, report.details), ("logic", "third"))
+        old = self.db.conn.execute("SELECT old_kind, old_details FROM edits ORDER BY id")
+        self.assertEqual([tuple(row) for row in old], [("typo", "first"), ("logic", "second")])
+        [other] = self.db.reports("Axler", "2C18")
+        self.assertEqual((other.kind, other.details), ("typo", "someone else's"))
+
+    async def test_report_is_found_by_its_message(self):
+        await self.send("2C17")
+        await self.send("2C18")
+        for saved in self.db.reports("Axler", "2C17") + self.db.reports("Axler", "2C18"):
+            self.assertEqual(self.db.report_at(saved.message_id), saved)
+        self.assertIsNone(self.db.report_at(12345))
+
+    async def test_who_can_edit_what(self):
+        reporter, owner, stranger = 1, 2, 3
+        await self.send("2C17", who=reporter)
+        [report] = self.db.reports("Axler", "2C17")
+        everything = {"book", "exercise", "kind", "details"}
+        for status, reporter_fields in (("open", everything), ("resolved", set()), ("rejected", set())):
+            report.status = status
+            with self.subTest(status):
+                self.assertEqual(editable_fields(report, reporter, owner), reporter_fields)
+                self.assertEqual(editable_fields(report, owner, owner), everything - {"details"})
+                self.assertEqual(editable_fields(report, stranger, owner), set())
+        report.status = "open"
+        self.assertEqual(editable_fields(report, reporter, owner_id=reporter), everything)
+
+    def on_message(self, report, who):
+        i = interaction(self.guild, user(who))
+        i.message = NS(id=report.message_id)
+        return i
+
+    async def press_edit(self, report, who):
+        i = self.on_message(report, who)
+        await EditView(self.reporter).edit.callback(i)
+        return i
+
+    async def submit_edit(self, form, report, who, kind, details):
+        form.kind._values, form.details._value = [kind], details
+        i = self.on_message(report, who)
+        await form.on_submit(i)
+        return i
+
+    async def test_reporter_edits_type_and_details(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        form = (await self.press_edit(report, who=1)).response.send_modal.call_args.args[0]
+        self.assertEqual(form.details.default, "wrong sign")
+        i = await self.submit_edit(form, report, 1, "logic", "wrong case")
+        embed = i.response.edit_message.call_args.kwargs["embed"]
+        self.assertEqual((embed.title, embed.description), ("Logical Error", "wrong case"))
+        [report] = self.db.reports("Axler", "2C17")
+        self.assertEqual((report.kind, report.details), ("logic", "wrong case"))
+
+    async def test_editing_from_the_private_confirmation(self):
+        sent = await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        [button] = sent.edit_original_response.call_args.kwargs["view"].children
+        match = PrivateEditButton.__discord_ui_compiled_template__.fullmatch(button.custom_id)
+        button = await PrivateEditButton.from_custom_id(MagicMock(), MagicMock(), match)
+
+        press = interaction(self.guild, user(1))
+        press.client = NS(reporter=self.reporter)
+        await button.callback(press)
+        form = press.response.send_modal.call_args.args[0]
+
+        public = NS(edit=AsyncMock(), jump_url="https://discord.test/public")
+        channel = MagicMock()
+        channel.get_partial_message.return_value = public
+        self.reporter.client.get_partial_messageable = MagicMock(return_value=channel)
+        form.kind._values, form.details._value = ["logic"], "wrong case"
+        i = interaction(self.guild, user(1))
+        i.message = NS(id=555)  # the private message
+        await form.on_submit(i)
+
+        opened = self.reporter.client.get_partial_messageable.call_args.args
+        self.assertEqual(opened, (self.forum.threads[0].id,))
+        channel.get_partial_message.assert_called_once_with(report.message_id)
+        embed = public.edit.call_args.kwargs["embed"]
+        self.assertEqual((embed.title, embed.description), ("Logical Error", "wrong case"))
+        i.response.edit_message.assert_not_called()
+        self.assertIn("Logical Error", i.edit_original_response.call_args.kwargs["content"])
+        saved = self.db.report(report.id)
+        self.assertEqual((saved.kind, saved.details), ("logic", "wrong case"))
+
+    async def test_unchanged_edit_changes_nothing(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        form = EditForm(self.reporter, report, {"kind", "details"})
+        i = await self.submit_edit(form, report, 1, "typo", "wrong sign")
+        i.response.edit_message.assert_not_called()
+        i.response.defer.assert_called_once()
+
+    async def test_owner_edits_the_type_but_not_the_text(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        owner = self.reporter.config.owner_id
+        form = (await self.press_edit(report, owner)).response.send_modal.call_args.args[0]
+        self.assertEqual([f["label"] for f in form.to_dict()["components"]], ["Submission Type"])
+        await self.submit_edit(form, report, owner, "logic", "")
+        [report] = self.db.reports("Axler", "2C17")
+        self.assertEqual((report.kind, report.details), ("logic", "wrong sign"))
+
+    async def test_edit_refuses_strangers_and_finished_reports(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        form = EditForm(self.reporter, report, {"kind", "details"})
+        stranger = await self.press_edit(report, who=2)
+        self.db.conn.execute("UPDATE reports SET status = 'resolved'")
+        late = await self.submit_edit(form, report, 1, "logic", "too late")
+        for i in (stranger, late):
+            i.response.send_modal.assert_not_called()
+            i.response.edit_message.assert_not_called()
+            self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
+        [report] = self.db.reports("Axler", "2C17")
+        self.assertEqual((report.kind, report.details), ("typo", "wrong sign"))
 
     async def test_already_covered_posts_nothing(self):
         await self.send("2C17")

@@ -9,7 +9,7 @@ import discord
 from config import Config
 from db import Database, Post, Report
 from report import messages
-from report.messages import Draft, report_embed
+from report.messages import Draft, report_embed, result_text
 
 log = logging.getLogger("errata")
 
@@ -135,7 +135,25 @@ class Reporter:
         embed = report_embed(report.kind, report.details, status=status, note=note)
         await self.change_message(post, report.message_id, embed=embed, view=view)
         self.db.set_result(report.id, status, note)
+        # No ping for a new note, or about blanket's own report.
+        if status not in ("open", report.status) and report.reporter_id != self.config.owner_id:
+            await self.notify(post, report, status, note)
         await self.update_post(post)
+
+    async def notify(self, post: Post, report: Report, status: str, note: str) -> None:
+        """Reply to a report with its result, and ping the reporter."""
+        mentions = discord.AllowedMentions(
+            users=[discord.Object(report.reporter_id)], replied_user=False
+        )
+        try:
+            thread = await self.fetch_thread(post.thread_id)
+            await thread.send(
+                result_text(report.reporter_id, report.kind, status, note),
+                reference=thread.get_partial_message(report.message_id),
+                allowed_mentions=mentions,
+            )
+        except Exception as e:
+            log.warning("Couldn't tell the reporter of report %s: %s", report.id, e)
 
     async def send(
         self,

@@ -139,6 +139,15 @@ def report_embed(kind: str, details: str, *, status: str = "open", note: str = "
     return embed
 
 
+def result_text(reporter_id: int, kind: str, status: str, note: str) -> str:
+    """The reply that tells someone their report was resolved."""
+    text = f"<@{reporter_id}> Your report was reviewed: **{RESULTS[status][kind]}**."
+    text += f"\n{note}" if note else " Thanks for the report!"
+    if status == "rejected":  # the post may be locked, so they can't just reply
+        text += f"\n-# Have more to add? Press {REPORT} again for this exercise."
+    return text
+
+
 def own_embed(details: str) -> discord.Embed:
     return discord.Embed(title="Your Report", description=details)
 

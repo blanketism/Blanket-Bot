@@ -44,6 +44,7 @@ class FakeThread:
 
     async def send(self, content, **kwargs):
         self.sent += 1
+        self.last = (content, kwargs)
         return NS(id=self.id * 100 + self.sent, jump_url=self.jump_url)
 
 
@@ -616,6 +617,40 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.resolve(second, "open")
         self.assertEqual((self.tags(thread), thread.locked), ({"Axler", "Open"}, False))
         self.assertEqual(thread.messages[second.message_id]["embed"].fields, [])
+
+    async def test_reporter_is_pinged_with_the_result(self):
+        await self.send("2C17")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+        await self.resolve(report, "rejected", "It's fine as is.")
+        content, sent = thread.last
+        self.assertEqual(
+            content,
+            "<@1> Your report was reviewed: **No change needed**.\nIt's fine as is."
+            "\n-# Have more to add? Press Report Error again for this exercise.",
+        )
+        self.assertEqual([u.id for u in sent["allowed_mentions"].users], [1])
+        await self.resolve(report, "rejected", "A better note.")
+        await self.resolve(report, "open")
+        self.assertEqual(thread.sent, 1)  # no ping for a new note or for reopening
+        thread.send = AsyncMock(side_effect=discord.RateLimited(500))
+        await self.resolve(report, "accepted")  # a failed ping doesn't undo the result
+        self.assertEqual(self.db.report(report.id).status, "accepted")
+        self.assertTrue(thread.locked)
+
+    async def test_accepted_reports_are_not_asked_for_more(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        await self.resolve(report, "accepted")
+        self.assertEqual(
+            self.forum.threads[0].last[0],
+            "<@1> Your report was reviewed: **Fixed in the manual**. Thanks for the report!",
+        )
+
+    async def test_owner_is_not_pinged_about_their_own_report(self):
+        await self.send("2C17", who=self.reporter.config.owner_id)
+        [report] = self.db.reports("Axler", "2C17")
+        await self.resolve(report, "accepted")
+        self.assertEqual(self.forum.threads[0].sent, 0)
 
     async def test_wording_depends_on_the_type(self):
         await self.send("2C17", kind="alternative")

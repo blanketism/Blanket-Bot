@@ -1,0 +1,115 @@
+"""Main bot structure for reporting errors in the solutions manual.
+Remember to put DISCORD_TOKEN=... in .env, then run python bot.py.
+Run /setup once in the channel where the "Report Error" button should be posted.
+"""
+
+import logging
+import sys
+
+import discord
+from discord import app_commands
+
+from config import ROOT, Config, load_config, load_token
+from db import Database
+from report.form import PanelView
+from report.posting import STATUS_TAGS, Reporter
+
+log = logging.getLogger("errata")
+
+PANEL_TEXT = (
+    "## Found a typo, a mistake, or a different proof?\n"
+    "Press the button to start (or add to) a post of the exercise in {forum}!\n"
+    "Every exercise gets their own discussion thread, where further discussion can occur."
+)
+
+
+class ErrataBot(discord.Client):
+    def __init__(self, config: Config, db: Database):
+        super().__init__(intents=discord.Intents.default())
+        self.config = config
+        self.reporter = Reporter(self, config, db)
+        self.tree = app_commands.CommandTree(self)
+        self.tree.add_command(setup)
+        self.started = False
+
+    async def setup_hook(self) -> None:
+        self.add_view(PanelView(self.reporter))
+
+    async def on_ready(self) -> None:
+        if self.started:  # on_ready runs again after a reconnect
+            return
+        self.started = True
+        guild = self.pick_guild()
+        if guild is None:
+            await self.close()
+            return
+        self.tree.copy_global_to(guild=guild)
+        await self.tree.sync(guild=guild)
+        for problem in self.problems(guild):
+            log.warning(problem)
+        log.info("Ready as %s in %s", self.user, guild.name)
+
+    def pick_guild(self) -> discord.Guild | None:
+        if self.config.guild_id:
+            guild = self.get_guild(self.config.guild_id)
+        else:
+            guild = self.guilds[0] if len(self.guilds) == 1 else None
+        if guild is None:
+            names = ", ".join(f"{g.name} ({g.id})" for g in self.guilds) or "none"
+            log.error("Set guild_id in config.toml. %s is in: %s", self.user, names)
+        return guild
+
+    def problems(self, guild: discord.Guild) -> list[str]:
+        found = []
+        if not self.config.owner_id:
+            found.append("Set owner_id in config.toml: nobody can run /setup yet.")
+        try:
+            forum = self.reporter.forum(guild)
+        except RuntimeError as e:
+            return [*found, str(e)]
+        tags = {t.name.lower() for t in forum.available_tags}
+        wanted = [*(b.tag for b in self.config.books), *STATUS_TAGS]
+        found += [f"#{forum.name} has no tag '{name}'." for name in wanted if name.lower() not in tags]
+        return found
+
+
+@app_commands.command(description="Post the Report an error button in this channel")
+@app_commands.default_permissions()
+@app_commands.guild_only()
+async def setup(interaction: discord.Interaction) -> None:
+    bot, guild = interaction.client, interaction.guild
+    assert isinstance(bot, ErrataBot) and guild is not None  # guild_only
+    if interaction.user.id != bot.config.owner_id:
+        await interaction.response.send_message("Only blanket can use this.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    lines = bot.problems(guild)
+    channel = interaction.channel
+    try:
+        forum = bot.reporter.forum(guild)  # without it, the button couldn't work
+        if isinstance(channel, discord.TextChannel):
+            message = await channel.send(
+                PANEL_TEXT.format(forum=forum.mention), view=PanelView(bot.reporter)
+            )
+            lines.append(f"Posted the button: {message.jump_url}")
+        else:
+            lines.append("Error: the button can only be posted in a text channel.")
+    except RuntimeError:
+        pass  # no forum: already in lines
+    except discord.HTTPException as e:
+        lines.append(f"Discord refused: {e.text}")
+    await interaction.edit_original_response(content="\n".join(lines)[:2000])
+
+
+def main() -> None:
+    db = Database(ROOT / "errata.db")
+    try:
+        ErrataBot(load_config(), db).run(load_token(), root_logger=True)
+    except discord.LoginFailure:
+        sys.exit("Discord rejected the token. Reset it in the developer portal and update .env.")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

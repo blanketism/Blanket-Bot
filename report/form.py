@@ -3,6 +3,7 @@
 import discord
 
 from exercise_ids import single_id
+from report import messages
 from report.editing import EditView, confirm
 from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
@@ -14,8 +15,6 @@ from report.messages import (
     unreadable_text,
 )
 
-PANEL_TITLE = "Report Error"
-
 
 async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Draft) -> None:
     guild = interaction.guild
@@ -23,7 +22,7 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
     book = reporter.config.book(draft.book)
     exercise = single_id(book.numbering, draft.exercise)
     if exercise is None:
-        text = f"{unreadable_text(book, draft.exercise)} Nothing was posted."
+        text = f"{unreadable_text(book, draft.exercise)} {messages.NOTHING_POSTED}"
         await tell(interaction, text, draft.details, TryAgainView(reporter, draft))
         return
     draft.exercise = exercise
@@ -48,7 +47,7 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
 
 class ReportForm(BaseForm):
     def __init__(self, reporter: Reporter, draft: Draft | None = None):
-        super().__init__(PANEL_TITLE, reporter, draft)
+        super().__init__(messages.REPORT, reporter, draft)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await submit(self.reporter, interaction, self.draft())
@@ -66,7 +65,7 @@ class PanelView(discord.ui.View):
 
     # Don't change custom_id: buttons already posted use it.
     @discord.ui.button(
-        label=PANEL_TITLE, style=discord.ButtonStyle.primary, custom_id="errata:report"
+        label=messages.REPORT, style=discord.ButtonStyle.primary, custom_id="errata:report"
     )
     async def report(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.send_modal(ReportForm(self.reporter))
@@ -78,7 +77,7 @@ class TryAgainView(discord.ui.View):
         self.reporter = reporter
         self.draft = draft
 
-    @discord.ui.button(label="Try again", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label=messages.TRY_AGAIN, style=discord.ButtonStyle.primary)
     async def again(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.send_modal(ReportForm(self.reporter, self.draft))
 
@@ -90,7 +89,7 @@ class ExistingPostView(discord.ui.View):
         self.draft = draft
         self.source = source  # the form's interaction, which owns the private reply
 
-    @discord.ui.button(label="Add my report", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label=messages.ADD_REPORT, style=discord.ButtonStyle.primary)
     async def add(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.is_finished():  # pressed twice
             await interaction.response.defer()
@@ -105,18 +104,15 @@ class ExistingPostView(discord.ui.View):
             )
         await confirm(interaction, self.draft, *posted)
 
-    @discord.ui.button(label="Already covered", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label=messages.ALREADY_COVERED, style=discord.ButtonStyle.secondary)
     async def covered(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         self.stop()
-        await interaction.response.edit_message(
-            content="Okay, nothing was posted. Thanks for checking!", embeds=[], view=None
-        )
+        await interaction.response.edit_message(content=messages.COVERED, embeds=[], view=None)
 
     async def on_timeout(self) -> None:
         try:
             await self.source.edit_original_response(
-                content="This timed out, so nothing was posted. "
-                "Your text is below if you want to resend it.",
+                content=messages.TIMED_OUT,
                 embeds=[own_embed(self.draft.details)],
                 view=None,
             )

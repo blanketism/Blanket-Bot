@@ -7,6 +7,7 @@ import discord
 
 from config import Config
 from db import Database, Post, Report
+from report import messages
 from report.messages import Draft, report_embed
 
 STATUS_TAGS = ("Open", "Resolved", "Rejected")
@@ -107,7 +108,7 @@ class Reporter:
             thread_id=thread.id,
             message_id=message.id,
         )
-        text = f"Moved to [{draft.title}]({message.jump_url})."
+        text = messages.moved_text(draft.title, message.jump_url)
         try:
             await self.change_message(post, report.message_id, content=text, embed=None, view=None)
         except discord.NotFound:
@@ -121,7 +122,7 @@ class Reporter:
         """Post a report on Discord without saving it."""
         forum = self.forum(guild)
         thread = await self.find_post(forum, draft)
-        content = f"Reported by <@{reporter_id}>"
+        content = messages.reported_text(reporter_id)
         embed = report_embed(draft)
         mentions = discord.AllowedMentions(users=[discord.Object(reporter_id)])
         wanted = {draft.book.lower(), "open"}

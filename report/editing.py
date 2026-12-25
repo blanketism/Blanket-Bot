@@ -6,6 +6,7 @@ import discord
 
 from db import Report
 from exercise_ids import single_id
+from report import messages
 from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
 from report.messages import Draft, posted_text, unreadable_text
@@ -27,15 +28,15 @@ async def check_edit(
 ) -> tuple[Report, set[str]] | None:
     """The report and the fields this user can edit. Refuses if there are none."""
     if report is None:
-        refusal = "I can't find this report anymore. Please tell blanket."
+        refusal = messages.NOT_FOUND
     else:
         fields = editable_fields(report, interaction.user.id, reporter.config.owner_id)
         if fields:
             return report, fields
         if interaction.user.id == report.reporter_id:
-            refusal = f"This report is already {report.status}, so it can't be edited."
+            refusal = messages.not_editable_text(report)
         else:
-            refusal = "Only the person who reported this can edit it."
+            refusal = messages.ONLY_REPORTER_EDITS
     await tell(interaction, refusal)
     return None
 
@@ -48,7 +49,7 @@ class EditForm(BaseForm):
             post = reporter.db.post(report.post_id)
             draft = Draft(post.book, post.exercise, report.kind, report.details)
         self.show_details = "details" in fields
-        super().__init__("Edit Report", reporter, draft, show_details=self.show_details)
+        super().__init__(messages.EDIT_TITLE, reporter, draft, show_details=self.show_details)
         self.report_id = report.id
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
@@ -72,7 +73,7 @@ class EditForm(BaseForm):
         book = reporter.config.book(new.book)
         exercise = single_id(book.numbering, new.exercise)
         if exercise is None:
-            text = f"{unreadable_text(book, new.exercise)} Nothing was changed."
+            text = f"{unreadable_text(book, new.exercise)} {messages.NOTHING_CHANGED}"
             await tell(interaction, text, typed)
             return
         new.exercise = exercise
@@ -90,7 +91,7 @@ class EditForm(BaseForm):
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         details = self.details.value if self.show_details else None
         retry = RetryEditView(self.reporter, self.report_id, self.draft())
-        problem = "your edit may not have been saved"
+        problem = messages.EDIT_FAILED
         await explain_failure(interaction, error, details, problem, retry)
 
 
@@ -100,7 +101,9 @@ class EditView(discord.ui.View):
         self.reporter = reporter
 
     # Don't change custom_id: buttons already posted use it.
-    @discord.ui.button(label="Edit", style=discord.ButtonStyle.secondary, custom_id="errata:edit")
+    @discord.ui.button(
+        label=messages.EDIT, style=discord.ButtonStyle.secondary, custom_id="errata:edit"
+    )
     async def edit(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         assert interaction.message is not None
         report = self.reporter.db.report_at(interaction.message.id)
@@ -125,7 +128,7 @@ class RetryEditView(discord.ui.View):
         self.report_id = report_id
         self.draft = draft
 
-    @discord.ui.button(label="Try again", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label=messages.TRY_AGAIN, style=discord.ButtonStyle.primary)
     async def again(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         report = self.reporter.db.report(self.report_id)
         await open_edit_form(self.reporter, interaction, report, self.draft)
@@ -144,7 +147,7 @@ class PrivateEditButton(
         self.report_id = report_id
         super().__init__(
             discord.ui.Button(
-                label="Edit",
+                label=messages.EDIT,
                 style=discord.ButtonStyle.secondary,
                 custom_id=f"errata:edit:{report_id}",
             )

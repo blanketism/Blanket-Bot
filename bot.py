@@ -11,17 +11,12 @@ from discord import app_commands
 
 from config import ROOT, Config, load_config, load_token
 from db import Database
+from report import messages
 from report.editing import EditView, PrivateEditButton
 from report.form import PanelView
 from report.forum import STATUS_TAGS, Reporter
 
 log = logging.getLogger("errata")
-
-PANEL_TEXT = (
-    "## Found a typo, a mistake, or a different proof?\n"
-    "Press the button to start (or add to) a post of the exercise in {forum}!\n"
-    "Every exercise gets their own discussion thread, where further discussion can occur."
-)
 
 
 class ErrataBot(discord.Client):
@@ -92,14 +87,14 @@ class ErrataBot(discord.Client):
         return found
 
 
-@app_commands.command(description="Post the Report Error button in this channel")
+@app_commands.command(description=messages.SETUP_HELP)
 @app_commands.default_permissions()  # empty: only admins see it
 @app_commands.guild_only()
 async def setup(interaction: discord.Interaction) -> None:
     bot, guild = interaction.client, interaction.guild
     assert isinstance(bot, ErrataBot) and guild is not None
     if interaction.user.id != bot.config.owner_id:
-        await interaction.response.send_message("Only blanket can use this.", ephemeral=True)
+        await interaction.response.send_message(messages.ONLY_BLANKET, ephemeral=True)
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     lines = bot.problems(guild)
@@ -108,15 +103,15 @@ async def setup(interaction: discord.Interaction) -> None:
         forum = bot.reporter.forum(guild)  # without it, the button couldn't work
         if isinstance(channel, discord.TextChannel):
             message = await channel.send(
-                PANEL_TEXT.format(forum=forum.mention), view=PanelView(bot.reporter)
+                messages.panel_text(forum.mention), view=PanelView(bot.reporter)
             )
-            lines.append(f"Posted the button: {message.jump_url}")
+            lines.append(messages.button_posted_text(message.jump_url))
         else:
-            lines.append("Error: the button can only be posted in a text channel.")
+            lines.append(messages.NOT_TEXT_CHANNEL)
     except RuntimeError:
         pass  # no forum: already in lines
     except discord.HTTPException as e:
-        lines.append(f"Discord refused: {e.text}")
+        lines.append(messages.discord_refused_text(e.text))
     await interaction.edit_original_response(content="\n".join(lines)[:2000])
 
 

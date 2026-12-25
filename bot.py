@@ -14,7 +14,7 @@ import ratelimits
 from config import ROOT, Config, load_config, load_token
 from db import Database
 from report import messages
-from report.editing import PrivateEditButton, ReportView
+from report.editing import PrivateEditButton, ReportView, update_buttons
 from report.form import PanelView
 from report.forum import STATUS_TAGS, Reporter
 
@@ -50,6 +50,7 @@ class ErrataBot(discord.Client):
         await self.tree.sync(guild=guild)
         for problem in self.problems(guild):
             log.warning(problem)
+        await update_buttons(self.reporter)
         self.catch_up.start()
         log.info("Ready as %s in %s", self.user, guild.name)
 

@@ -117,6 +117,17 @@ class Database:
         ).fetchone()
         return Report(**row) if row else None
 
+    def all_reports(self) -> list[Report]:
+        rows = self.conn.execute("SELECT * FROM reports WHERE status != 'deleted' ORDER BY id")
+        return [Report(**row) for row in rows]
+
+    def buttons_version(self) -> int:
+        """The version of the buttons on every report. See update_buttons."""
+        return self.conn.execute("PRAGMA user_version").fetchone()[0]
+
+    def set_buttons_version(self, version: int) -> None:
+        self.conn.execute(f"PRAGMA user_version = {version:d}")
+
     def save_post(self, book: str, exercise: str, thread_id: int) -> int:
         """Save an exercise's post, or update it if there is one. Returns the post's id."""
         # The thread only changes if the old post was deleted by hand, and its reports with it.

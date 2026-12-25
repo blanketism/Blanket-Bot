@@ -1,5 +1,6 @@
 """The buttons on a report, and the edit form."""
 
+import logging
 import re
 
 import discord
@@ -11,6 +12,11 @@ from report.forum import Reporter
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
 from report.messages import Draft, posted_text, unreadable_text
 from report.resolving import open_resolve_form
+
+log = logging.getLogger("errata")
+
+# Add 1 when the buttons on reports change, so update_buttons runs again.
+BUTTONS_VERSION = 1
 
 
 def editable_fields(report: Report, user_id: int, owner_id: int) -> set[str]:
@@ -134,6 +140,27 @@ class ReportView(discord.ui.View):
         self, interaction: discord.Interaction, error: Exception, _: discord.ui.Item
     ) -> None:
         await explain_failure(interaction, error, problem=messages.BUTTON_FAILED)
+
+
+async def update_buttons(reporter: Reporter) -> None:
+    """Give older reports the current buttons. Does nothing once that has worked."""
+    if reporter.db.buttons_version() >= BUTTONS_VERSION:
+        return
+    failed = False
+    async with reporter.lock:
+        for report in reporter.db.all_reports():
+            view = ReportView(reporter, finished=report.status != "open")
+            try:
+                await reporter.change_message(
+                    reporter.db.post(report.post_id), report.message_id, view=view
+                )
+            except discord.NotFound:
+                pass  # deleted by hand
+            except Exception as e:
+                log.warning("Couldn't update the buttons of report %s: %s", report.id, e)
+                failed = True  # try again at the next start
+        if not failed:
+            reporter.db.set_buttons_version(BUTTONS_VERSION)
 
 
 async def open_edit_form(

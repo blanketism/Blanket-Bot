@@ -18,6 +18,7 @@ from report.editing import (
     PrivateEditButton,
     ReportView,
     editable_fields,
+    update_buttons,
 )
 from report.form import ExistingPostView, ReportForm, TryAgainView, submit
 from report.forum import Reporter
@@ -673,6 +674,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         for status in ("accepted", "rejected"):
             await self.resolve(report, status)
             self.assertEqual(buttons(), ["Change result"])
+        thread.messages.clear()
+        await update_buttons(self.reporter)
+        self.assertEqual(buttons(), ["Change result"])
         await self.resolve(report, "open")
         self.assertEqual(buttons(), ["Edit", "Resolve"])
 
@@ -747,6 +751,17 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         i = self.on_message(report, self.reporter.config.owner_id)
         await ReportView(self.reporter).resolve.callback(i)
         return i
+
+    async def test_old_reports_get_the_current_buttons_once(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        await update_buttons(self.reporter)
+        messages = self.forum.threads[0].messages
+        labels = [b.label for b in messages[report.message_id]["view"].children]
+        self.assertEqual(labels, ["Edit", "Resolve"])
+        messages.clear()
+        await update_buttons(self.reporter)
+        self.assertEqual(messages, {})
 
     async def test_old_database_is_upgraded(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -12,7 +12,6 @@ from report.messages import (
     existing_embeds,
     existing_text,
     needs_ready_button,
-    own_embed,
     unreadable_text,
 )
 
@@ -24,7 +23,7 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
     exercise = single_id(book.numbering, draft.exercise)
     if exercise is None:
         text = f"{unreadable_text(book, draft.exercise)} {messages.NOTHING_POSTED}"
-        await tell(interaction, text, draft.details, TryAgainView(reporter, draft))
+        await tell(interaction, text, view=TryAgainView(reporter, draft))
         return
     draft.exercise = exercise
 
@@ -49,15 +48,14 @@ async def submit(reporter: Reporter, interaction: discord.Interaction, draft: Dr
 
 class ReportForm(BaseForm):
     def __init__(self, reporter: Reporter, draft: Draft | None = None):
-        super().__init__(messages.REPORT, reporter, draft)
+        super().__init__(messages.REPORT, reporter, draft, show_details=False)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await submit(self.reporter, interaction, self.draft())
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
-        draft = self.draft()
-        retry = TryAgainView(self.reporter, draft)
-        await explain_failure(interaction, error, draft.details, retry=retry)
+        retry = TryAgainView(self.reporter, self.draft())
+        await explain_failure(interaction, error, retry=retry)
 
 
 class PanelView(discord.ui.View):
@@ -113,9 +111,7 @@ class ExistingPostView(discord.ui.View):
     async def on_timeout(self) -> None:
         try:
             await self.source.edit_original_response(
-                content=messages.TIMED_OUT,
-                embeds=[own_embed(self.draft.details)],
-                view=None,
+                content=messages.TIMED_OUT, embeds=[], view=None
             )
         except discord.HTTPException:
             pass  # dismissed
@@ -124,4 +120,4 @@ class ExistingPostView(discord.ui.View):
         self, interaction: discord.Interaction, error: Exception, _: discord.ui.Item
     ) -> None:
         retry = TryAgainView(self.reporter, self.draft)
-        await explain_failure(interaction, error, self.draft.details, retry=retry)
+        await explain_failure(interaction, error, retry=retry)

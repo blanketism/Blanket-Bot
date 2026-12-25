@@ -13,7 +13,7 @@ import discord
 from config import Config
 from db import Database, Post, Report
 from report import messages
-from report.editing import ReportView, TodoView
+from report.editing import ReportView, TodoView, ready_after_edit
 from report.messages import Draft, needs_ready_button, report_embed, result_text, todo_message
 
 log = logging.getLogger("errata")
@@ -101,18 +101,20 @@ class Reporter:
         Discord goes first, since it's more likely to fail than the database.
         """
         post = self.db.post(report.post_id)
-        ready = report.ready or not needs_ready_button(draft.kind)
+        ready = ready_after_edit(report, draft.kind, editor_id)
         embed = report_embed(
             draft.kind, draft.details, status=report.status, note=report.note, ready=ready
         )
-        view = self.report_view(dataclasses.replace(report, ready=ready))
+        changed = dataclasses.replace(report, ready=ready)
+        if report.ready and not ready:
+            changed.todo_id = None  # its entry is about to be removed
+        view = self.report_view(changed)
         moving = (draft.book, draft.exercise) != (post.book, post.exercise)
         if not moving or await self.rename(guild, post, draft):
             self.db.edit_report(
                 report.id, kind=draft.kind, details=draft.details, editor_id=editor_id
             )
-            if ready:
-                self.db.set_ready(report.id)
+            self.db.set_ready(report.id, ready)
             if moving:
                 self.db.rename_post(post, draft.book, draft.exercise)
             link = await self.change_message(post, report.message_id, embed=embed, view=view)
@@ -130,8 +132,7 @@ class Reporter:
             thread_id=thread.id,
             message_id=message.id,
         )
-        if ready:
-            self.db.set_ready(report.id)
+        self.db.set_ready(report.id, ready)
         await self.update_todo(report.id)
         text = messages.moved_text(draft.title, message.jump_url)
         try:
@@ -173,12 +174,16 @@ class Reporter:
         except Exception as e:
             log.warning("Couldn't tell the reporter of report %s: %s", report.id, e)
 
-    async def mark_ready(self, report: Report) -> None:
-        """The reporter has finished writing."""
+    async def mark_ready(self, report: Report, details: str) -> None:
+        """The reporter has finished writing, and may have changed the details."""
         post = self.db.post(report.post_id)
-        embed = report_embed(report.kind, report.details)
+        embed = report_embed(report.kind, details)
         view = self.report_view(dataclasses.replace(report, ready=True))
         await self.change_message(post, report.message_id, embed=embed, view=view)
+        if details != report.details:
+            self.db.edit_report(
+                report.id, kind=report.kind, details=details, editor_id=report.reporter_id
+            )
         self.db.set_ready(report.id)
         await self.update_todo(report.id)
 

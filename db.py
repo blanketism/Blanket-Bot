@@ -210,9 +210,9 @@ class Database:
                 (status, note, report_id),
             )
 
-    def set_ready(self, report_id: int) -> None:
+    def set_ready(self, report_id: int, ready: bool = True) -> None:
         with self.conn:
-            self.conn.execute("UPDATE reports SET ready = 1 WHERE id = ?", (report_id,))
+            self.conn.execute("UPDATE reports SET ready = ? WHERE id = ?", (ready, report_id))
 
     def set_todo(self, report_id: int, todo_id: int | None) -> None:
         with self.conn:

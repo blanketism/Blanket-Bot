@@ -13,7 +13,7 @@ from exercise_ids import single_id
 from report import messages
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
 from report.messages import Draft, needs_ready_button, posted_text, unreadable_text
-from report.resolving import mark_ready, open_resolve_form
+from report.resolving import open_ready_form, open_resolve_form
 
 if TYPE_CHECKING:  # forum.py imports this file
     from report.forum import Reporter
@@ -33,6 +33,17 @@ def editable_fields(report: Report, user_id: int, owner_id: int) -> set[str]:
     if user_id == owner_id:
         fields |= {"book", "exercise", "kind"}
     return fields
+
+
+def ready_after_edit(report: Report, kind: str, editor_id: int) -> bool:
+    """Whether a report is ready once its type is changed to kind.
+
+    If the reporter changes a typo to another type, it still needs a summary.
+    """
+    if not needs_ready_button(kind):
+        return True
+    needs_summary = report.kind != kind and report.status == "open" and not report.details
+    return report.ready and not (needs_summary and editor_id == report.reporter_id)
 
 
 async def check_edit(
@@ -60,8 +71,14 @@ class EditForm(BaseForm):
         if draft is None:
             post = reporter.db.post(report.post_id)
             draft = Draft(post.book, post.exercise, report.kind, report.details)
-        self.show_details = "details" in fields
-        super().__init__(messages.EDIT_TITLE, reporter, draft, show_details=self.show_details)
+        # Without a summary yet, Ready for review asks for it instead.
+        self.show_details = "details" in fields and report.details != ""
+        super().__init__(
+            messages.EDIT_TITLE,
+            reporter,
+            draft,
+            show_details=self.show_details,
+        )
         self.report_id = report.id
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
@@ -94,7 +111,7 @@ class EditForm(BaseForm):
 
         # Both are set, since the form is opened by a button on a message in the server.
         assert interaction.guild is not None and interaction.message is not None
-        ready = report.ready or not needs_ready_button(new.kind)
+        ready = ready_after_edit(report, new.kind, interaction.user.id)
         link = await reporter.edit(interaction.guild, report, new, interaction.user.id)
         if interaction.message.id != report.message_id:  # opened from a private message
             await confirm(interaction, new, report.id, link, ready=ready)
@@ -110,8 +127,7 @@ class ReportView(discord.ui.View):
     """The buttons on a public report.
 
     Ready for review goes away once it's ready. A finished report only has Change result.
-    A listed report links to its to-do entry. Everyone sees that button, but only people who
-    can see the to-do channel can use it.
+    A listed report links to its to-do entry.
     """
 
     def __init__(
@@ -141,7 +157,7 @@ class ReportView(discord.ui.View):
         label=messages.READY, style=discord.ButtonStyle.success, custom_id="errata:ready"
     )
     async def mark_ready(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await mark_ready(self.reporter, interaction, self.find_report(interaction))
+        await open_ready_form(self.reporter, interaction, self.find_report(interaction))
 
     @discord.ui.button(
         label=messages.EDIT, style=discord.ButtonStyle.secondary, custom_id="errata:edit"

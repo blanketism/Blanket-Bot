@@ -23,11 +23,9 @@ EDIT_TITLE = "Edit Report"
 BOOK = "Book"
 EXERCISE = "Exercise Number"
 KIND = "Submission Type"
-DETAILS = "Details"
-DETAILS_HELP = (
-    "You can keep it brief, as longer ideas and screenshots can be added in the post next."
-)
-DETAILS_EXAMPLE = "e.g. “wrong sign in line 2” or “idea: use induction”"
+SUMMARY_EXAMPLE = "e.g. “wrong sign in line 2” or “idea: use induction”"
+SUMMARY = "Summary"
+SUMMARY_HELP = "A sentence or two is enough, since the rest is in the post."
 RESOLVE_TITLE = "Resolve Report"
 RESULT = "Result"
 RESULT_LABELS = {"accepted": "Accepted", "rejected": "Rejected", "open": "Reopen"}
@@ -47,12 +45,13 @@ DELETED_MEANWHILE = "This report was deleted, so nothing was changed."
 NOTHING_POSTED = "Nothing was posted."
 NOTHING_CHANGED = "Nothing was changed."
 COVERED = "Okay, nothing was posted. Thanks for checking!"
-TIMED_OUT = "This timed out, so nothing was posted. Your text is below if you want to resend it."
+TIMED_OUT = "This timed out, so nothing was posted."
 
 # What went wrong, for rate_limit_text and failure_text
 REPORT_FAILED = "your report may not have been posted"
 EDIT_FAILED = "your edit may not have been saved"
 RESULT_FAILED = "the result may not have been saved"
+READY_FAILED = "your summary may not have been saved"
 BUTTON_FAILED = "that may not have worked"
 
 # The /setup command
@@ -86,7 +85,7 @@ class Draft:
     book: str
     exercise: str
     kind: str
-    details: str
+    details: str = ""  # the summary, which isn't written yet on a new report
 
     @property
     def title(self) -> str:
@@ -140,10 +139,17 @@ def needs_ready_button(kind: str) -> bool:
     return kind != "typo"
 
 
+def summary_text(report: Report) -> str:
+    """A report's details for lists, or what to do if it has none."""
+    if report.details:
+        return shorten(report.details, 250)
+    return "See the post." if report.ready else "Still being written."
+
+
 def report_embed(
     kind: str, details: str, *, status: str = "open", note: str = "", ready: bool = True
 ) -> discord.Embed:
-    embed = discord.Embed(title=KINDS[kind][0], description=details)
+    embed = discord.Embed(title=KINDS[kind][0], description=details or None)
     if status in RESULTS:
         embed.add_field(name=f"{RESULTS[status][kind]}.", value=note or "Thanks for the report!")
     elif needs_ready_button(kind):
@@ -165,7 +171,7 @@ def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discor
     link = f"https://discord.com/channels/{guild_id}/{post.thread_id}/{report.message_id}"
     name = discord.utils.escape_markdown(report.reporter_name)
     text = f"**[{post.book} {post.exercise}]({link})**: {KINDS[report.kind][0]} from {name}"
-    embed = discord.Embed(description=shorten(report.details, 250))
+    embed = discord.Embed(description=summary_text(report))
     if not report.ready:
         embed.set_footer(text="Not marked ready, but it's been a day")
     return text, embed
@@ -189,10 +195,10 @@ def unreadable_text(book: Book, exercise: str) -> str:
 def posted_text(draft: Draft, link: str, ready: bool) -> str:
     text = (
         f"Posted to **{draft.title}** as **{KINDS[draft.kind][0]}**. "
-        f"Paste any extra details, screenshots, or long comments there: {link}"
+        f"Add your details and screenshots there: {link}"
     )
     if not ready:
-        text += f"\nWhen you're done, press **{READY}** on your report."
+        text += f"\nWhen you're done, press **{READY}** on your report and add a short summary."
     return text
 
 
@@ -213,11 +219,12 @@ def existing_embeds(reports: list[Report], draft: Draft) -> list[discord.Embed]:
     embeds = [
         discord.Embed(
             title=f"{KINDS[r.kind][0]} from {shorten(r.reporter_name, 32)} ({status_text(r)})",
-            description=shorten(r.details, 250),
+            description=summary_text(r),
         )
         for r in reports[-SHOWN_REPORTS:]
     ]
     yours = discord.Embed(
-        title=f"{KINDS[draft.kind][0]} from you (not posted yet)", description=draft.details
+        title=f"{KINDS[draft.kind][0]} from you (not posted yet)",
+        description=draft.details or None,
     )
     return [*embeds, yours]

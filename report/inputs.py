@@ -52,10 +52,15 @@ async def explain_failure(
 
 
 class BaseForm(discord.ui.Modal):
-    """The four fields, filled in from a draft if there is one."""
+    """The fields both forms have, filled in from a draft if there is one."""
 
     def __init__(
-        self, title: str, reporter: Reporter, draft: Draft | None, *, show_details: bool = True
+        self,
+        title: str,
+        reporter: Reporter,
+        draft: Draft | None,
+        *,
+        show_details: bool,
     ):
         super().__init__(title=title)
         self.reporter = reporter
@@ -84,7 +89,7 @@ class BaseForm(discord.ui.Modal):
         )
         self.details = discord.ui.TextInput(
             style=discord.TextStyle.long,
-            placeholder=messages.DETAILS_EXAMPLE,
+            placeholder=messages.SUMMARY_EXAMPLE,
             default=draft.details if draft else None,
             max_length=500,  # Discord allows 4,000, but keep short for readability
         )
@@ -92,13 +97,7 @@ class BaseForm(discord.ui.Modal):
         self.add_item(discord.ui.Label(text=messages.EXERCISE, component=self.exercise))
         self.add_item(discord.ui.Label(text=messages.KIND, component=self.kind))
         if show_details:
-            self.add_item(
-                discord.ui.Label(
-                    text=messages.DETAILS,
-                    description=messages.DETAILS_HELP,
-                    component=self.details,
-                )
-            )
+            self.add_item(discord.ui.Label(text=messages.SUMMARY, component=self.details))
 
     def draft(self) -> Draft:
         return Draft(

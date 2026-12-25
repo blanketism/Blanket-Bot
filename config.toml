@@ -4,7 +4,7 @@ owner_id = 178624944505094144
 
 forum = "errata"
 
-# A private channel listing the reports that still need an answer.
+# A channel listing the reports that still need an answer.
 todo = "errata-todo"
 
 [[books]]

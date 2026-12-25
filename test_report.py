@@ -501,19 +501,16 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         draft = Draft("Axler", "2C17", "typo", "wrong sign")
         form = ReportForm(self.reporter)
         form.book._values, form.exercise._value = [draft.book], draft.exercise
-        form.kind._values, form.details._value = [draft.kind], draft.details
+        form.kind._values = [draft.kind]
         i = interaction(self.guild, user(1))
         await i.response.defer()
         await form.on_error(i, discord.RateLimited(209.5))
         self.assertIn("Try again in about 4 min", i.followup.send.call_args.args[0])
         sent = i.followup.send.call_args.kwargs
-        self.assertEqual(sent["embed"].description, "wrong sign")
         press = interaction(self.guild, user(1))
         await sent["view"].again.callback(press)
         reopened = press.response.send_modal.call_args.args[0]
-        self.assertEqual(
-            (reopened.exercise.default, reopened.details.default), ("2C17", "wrong sign")
-        )
+        self.assertEqual(reopened.exercise.default, "2C17")
         # Other errors get no button, since the report may have been posted after all.
         await form.on_error(i, ValueError())
         self.assertIs(i.followup.send.call_args.kwargs["view"], discord.utils.MISSING)
@@ -569,7 +566,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         form = ReportForm(self.reporter, Draft("Axler", "2C", "typo", "text"))
         fields = form.to_dict()["components"]
         self.assertEqual(
-            [f["label"] for f in fields], ["Book", "Exercise Number", "Submission Type", "Details"]
+            [f["label"] for f in fields],
+            ["Book", "Exercise Number", "Submission Type"],
         )
         for f in fields:
             self.assertLessEqual(len(f["label"]), 45)
@@ -780,10 +778,55 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
 
     # The to-do channel and Ready for review
 
-    async def press_ready(self, report, who=1):
+    async def press_ready(self, report, who=1, summary="wrong sign"):
+        press = self.on_message(report, who)
+        await ReportView(self.reporter, ready=False).mark_ready.callback(press)
+        if not press.response.send_modal.called:
+            return press
+        form = press.response.send_modal.call_args.args[0]
+        form.summary._value = summary
         i = self.on_message(report, who)
-        await ReportView(self.reporter, ready=False).mark_ready.callback(i)
+        await form.on_submit(i)
         return i
+
+    async def test_ready_form_saves_the_summary(self):
+        await self.send("2C17", kind="logic", details="")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+        i = await self.send("2C17", who=2)
+        shown = i.edit_original_response.call_args.kwargs["embeds"][0]
+        self.assertEqual(shown.description, "Still being written.")
+        await self.press_ready(report, summary="wrong case")
+        saved = self.db.report(report.id)
+        self.assertEqual((saved.details, saved.ready), ("wrong case", 1))
+        self.assertEqual(thread.messages[report.message_id]["embed"].description, "wrong case")
+        [entry] = self.todo.entries.values()
+        self.assertEqual(entry["embed"].description, "wrong case")
+
+    async def test_ready_form_starts_with_the_details(self):
+        await self.send("2C17", kind="logic", details="idea")
+        [report] = self.db.reports("Axler", "2C17")
+        press = self.on_message(report, 1)
+        await ReportView(self.reporter, ready=False).mark_ready.callback(press)
+        form = press.response.send_modal.call_args.args[0]
+        self.assertEqual(form.summary.default, "idea")
+        [field] = form.to_dict()["components"]
+        self.assertTrue(field["component"]["required"])
+        self.assertLessEqual(len(field["description"]), 100)
+        # If it's resolved while the form is open, the person gets their text back.
+        await self.resolve(report, "accepted")
+        form.summary._value = "too late"
+        i = self.on_message(report, 1)
+        await form.on_submit(i)
+        self.assertEqual(i.followup.send.call_args.kwargs["embed"].description, "too late")
+        self.assertEqual(self.db.report(report.id).details, "idea")
+
+    async def test_owner_marks_ready_without_changing_the_text(self):
+        await self.send("2C17", kind="logic", details="idea")
+        [report] = self.db.reports("Axler", "2C17")
+        i = await self.press_ready(report, who=self.reporter.config.owner_id)
+        i.response.send_modal.assert_not_called()
+        saved = self.db.report(report.id)
+        self.assertEqual((saved.details, saved.ready), ("idea", 1))
 
     def buttons(self, report):
         """The buttons a report was last given."""
@@ -816,11 +859,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.buttons(report), ["Change result"])
 
     async def test_reports_link_to_their_entry(self):
-        await submit(
-            self.reporter,
-            interaction(self.guild, user(1)),
-            Draft("Axler", "2C17", "typo", "wrong sign"),
-        )
+        i = interaction(self.guild, user(1))
+        await submit(self.reporter, i, Draft("Axler", "2C17", "typo"))
         [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
 
         def link():
@@ -883,6 +923,28 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [entry] = self.todo.entries.values()
         self.assertIsNone(entry["embed"].footer.text)
         self.assertEqual(self.buttons(report), ["Edit", "Resolve", "To-do"])
+
+    async def test_edit_form_only_asks_for_a_summary_there_is(self):
+        for n, details in enumerate(("", "wrong sign")):
+            await self.send(f"2C{n + 1}", kind="logic", details=details)
+            [report] = self.db.reports("Axler", f"2C{n + 1}")
+            form = (await self.press_edit(report, 1)).response.send_modal.call_args.args[0]
+            labels = [f["label"] for f in form.to_dict()["components"]]
+            self.assertEqual("Summary" in labels, details != "")
+
+    async def test_typo_changed_to_another_type_needs_a_summary(self):
+        await self.send("2C17", details="")
+        [report] = self.db.reports("Axler", "2C17")
+        owner = self.reporter.config.owner_id
+        # If blanket changes it, it stays listed.
+        for who, kind, listed in ((owner, "logic", 1), (owner, "typo", 1), (1, "logic", 0)):
+            form = (await self.press_edit(report, who)).response.send_modal.call_args.args[0]
+            await self.submit_edit(form, report, who, kind, "")
+            self.assertEqual(len(self.todo.entries), listed)
+        self.assertEqual(self.buttons(report), ["Ready for review", "Edit", "Resolve"])
+        await self.press_ready(report, summary="wrong case")
+        self.assertEqual(self.buttons(report), ["Edit", "Resolve", "To-do"])
+        self.assertEqual(self.db.report(report.id).details, "wrong case")
 
     async def test_changing_the_type_to_a_typo_makes_it_ready(self):
         await self.send("2C17", kind="logic")

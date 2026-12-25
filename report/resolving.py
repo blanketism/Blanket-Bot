@@ -81,19 +81,64 @@ class ResolveForm(discord.ui.Modal):
         await explain_failure(interaction, error, self.note.value, messages.RESULT_FAILED)
 
 
+async def open_ready_form(
+    reporter: Reporter, interaction: discord.Interaction, report: Report | None
+) -> None:
+    user_id = interaction.user.id
+    if report is None:
+        await tell(interaction, messages.NOT_FOUND)
+    elif user_id not in (report.reporter_id, reporter.config.owner_id):
+        await tell(interaction, messages.ONLY_REPORTER_READY)
+    elif report.status != "open":
+        await tell(interaction, messages.not_editable_text(report))
+    elif user_id == report.reporter_id:
+        await interaction.response.send_modal(ReadyForm(reporter, report))
+    else:  # blanket can't change someone else's text, so there's no form
+        await interaction.response.defer()
+        await mark_ready(reporter, interaction, report.id, None)
+
+
+class ReadyForm(discord.ui.Modal):
+    """The summary, filled in with any details from before."""
+
+    def __init__(self, reporter: Reporter, report: Report):
+        super().__init__(title=messages.READY)
+        self.reporter = reporter
+        self.report_id = report.id
+        self.summary = discord.ui.TextInput(
+            style=discord.TextStyle.long,
+            placeholder=messages.SUMMARY_EXAMPLE,
+            default=report.details or None,
+            max_length=500,
+        )
+        self.add_item(
+            discord.ui.Label(
+                text=messages.SUMMARY, description=messages.SUMMARY_HELP, component=self.summary
+            )
+        )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
+        summary = self.summary.value.strip()
+        await mark_ready(self.reporter, interaction, self.report_id, summary)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        await explain_failure(interaction, error, self.summary.value, messages.READY_FAILED)
+
+
 async def mark_ready(
     reporter: Reporter,
     interaction: discord.Interaction,
-    report: Report | None,
+    report_id: int,
+    summary: str | None,
 ) -> None:
-    if report is None:
-        await tell(interaction, messages.NOT_FOUND)
-        return
-    if interaction.user.id not in (report.reporter_id, reporter.config.owner_id):
-        await tell(interaction, messages.ONLY_REPORTER_READY)
-        return
-    await interaction.response.defer()
+    """Mark a report ready. A summary of None keeps the details it has."""
     async with reporter.lock:
-        report = reporter.db.report(report.id)  # it may have changed
-        if report is not None and report.status == "open" and not report.ready:
-            await reporter.mark_ready(report)
+        report = reporter.db.report(report_id)  # it may have changed
+        if report is None:
+            await tell(interaction, messages.NOT_FOUND, summary)
+        elif report.status != "open":
+            await tell(interaction, messages.not_editable_text(report), summary)
+        else:
+            details = report.details if summary is None else summary
+            await reporter.mark_ready(report, details)

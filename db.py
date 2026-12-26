@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS reports (
     ready         INTEGER NOT NULL DEFAULT 1,               -- 0 while it's still being written
     todo_id       INTEGER,                                  -- its message in the to-do channel
     reviewer_id   INTEGER,                                  -- who gave the result
-    reviewer_name TEXT NOT NULL DEFAULT ''
+    reviewer_name TEXT NOT NULL DEFAULT '',
+    log_id        INTEGER                                   -- its message in the log channel
 );
 CREATE TABLE IF NOT EXISTS edits (
     id           INTEGER PRIMARY KEY,
@@ -48,6 +49,7 @@ NEW_COLUMNS = {
     "todo_id": "INTEGER",
     "reviewer_id": "INTEGER",
     "reviewer_name": "TEXT NOT NULL DEFAULT ''",
+    "log_id": "INTEGER",
 }
 
 
@@ -75,6 +77,7 @@ class Report:
     todo_id: int | None
     reviewer_id: int | None
     reviewer_name: str
+    log_id: int | None
 
 
 def now() -> str:
@@ -142,6 +145,14 @@ class Database:
         """Reports that belong in the to-do channel, or are still listed there."""
         rows = self.conn.execute(
             "SELECT * FROM reports WHERE status = 'open' OR todo_id IS NOT NULL ORDER BY id"
+        )
+        return [Report(**row) for row in rows]
+
+    def log_reports(self) -> list[Report]:
+        """Reports that belong in the log channel, or are still listed there."""
+        rows = self.conn.execute(
+            "SELECT * FROM reports WHERE status IN ('accepted', 'rejected')"
+            " OR log_id IS NOT NULL ORDER BY id"
         )
         return [Report(**row) for row in rows]
 
@@ -231,6 +242,10 @@ class Database:
     def set_todo(self, report_id: int, todo_id: int | None) -> None:
         with self.conn:
             self.conn.execute("UPDATE reports SET todo_id = ? WHERE id = ?", (todo_id, report_id))
+
+    def set_log(self, report_id: int, log_id: int | None) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE reports SET log_id = ? WHERE id = ?", (log_id, report_id))
 
     def delete_report(self, report_id: int) -> None:
         """Mark a report as deleted. Its text is kept, but it no longer counts."""

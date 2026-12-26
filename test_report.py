@@ -72,13 +72,13 @@ class FakeForum:
         return thread, NS(id=thread.id * 100, jump_url=thread.jump_url)
 
 
-class FakeTodo:
-    """The to-do channel: entries holds what's listed now."""
+class FakeChannel:
+    """The to-do or log channel: entries holds what's listed now."""
 
-    name = "errata-todo"
     guild = NS(id=7)
 
-    def __init__(self):
+    def __init__(self, name):
+        self.name = name
         self.entries = {}
         self.next_id = 1
 
@@ -143,8 +143,9 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         self.db = Database(":memory:")
         self.addCleanup(self.db.close)
         self.forum = FakeForum()
-        self.todo = FakeTodo()
-        self.guild = NS(forums=[self.forum], text_channels=[self.todo])
+        self.todo = FakeChannel("errata-todo")
+        self.log = FakeChannel("errata-log")
+        self.guild = NS(forums=[self.forum], text_channels=[self.todo, self.log])
         self.guild.get_role = lambda id: None
         self.reporter = Reporter(NS(fetch_channel=self.fetch), load_config(), self.db)
         self.reporter.guild = self.guild
@@ -596,7 +597,8 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         problems = client.problems(self.guild)
         self.assertIn("#errata has no tag 'Open'.", problems)
         self.assertTrue(any("review_role" in p for p in problems))
-        self.assertIn("No text channel named #errata-todo that the bot can see.", problems)
+        for name in ("errata-todo", "errata-log"):
+            self.assertIn(f"No text channel named #{name} that the bot can see.", problems)
 
     async def run_setup(self, channel, who=None):
         client = bot.ErrataBot(load_config(), self.db)
@@ -706,6 +708,55 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         [report] = self.db.reports("Axler", "2C17")
         await self.resolve(report, "accepted")
         self.assertEqual(self.forum.threads[0].sent, 0)
+
+    # The log
+
+    async def test_log_follows_the_result(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        self.assertEqual(self.log.entries, {})
+        await self.resolve(report, "rejected", "It's fine as is.")
+        [(log_id, entry)] = self.log.entries.items()
+        link = f"https://discord.com/channels/7/{self.forum.threads[0].id}/{report.message_id}"
+        self.assertEqual(entry["content"], f"**[Axler 2C17]({link})**: Typos/Stylistic from user1")
+        embed = entry["embed"]
+        owner = self.reporter.config.owner_id
+        self.assertEqual(
+            (embed.title, embed.description, embed.footer.text),
+            ("No change needed", "It's fine as is.", f"Reviewed by user{owner}"),
+        )
+        # Changing the result rewrites the same entry.
+        await self.resolve(self.db.report(report.id), "accepted")
+        [(same_id, entry)] = self.log.entries.items()
+        self.assertEqual((same_id, entry["embed"].title), (log_id, "Fixed in the manual"))
+        self.assertIsNone(entry["embed"].description)
+        await self.resolve(self.db.report(report.id), "open")
+        self.assertEqual((self.log.entries, len(self.todo.entries)), ({}, 1))
+
+    async def test_log_entry_follows_edits_and_deletion(self):
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        await self.resolve(report, "accepted")
+        owner = self.reporter.config.owner_id
+        form = (await self.press_edit(report, owner)).response.send_modal.call_args.args[0]
+        await self.submit_edit(form, report, owner, "typo", "", exercise="2C18")
+        [text] = self.log.texts()
+        self.assertIn("[Axler 2C18]", text)
+        await self.reporter.message_deleted(report.message_id)
+        self.assertEqual(self.log.entries, {})
+
+    async def test_results_missing_from_the_log_are_added_once(self):
+        real, self.log.send = self.log.send, AsyncMock(side_effect=discord.RateLimited(500))
+        for exercise in ("2C17", "2C18"):
+            await self.send(exercise)
+            await self.resolve(self.db.reports("Axler", exercise)[0], "accepted")
+        self.assertEqual((self.log.entries, self.todo.entries), ({}, {}))
+        self.log.send = real
+        self.db.conn.execute("UPDATE reports SET reviewer_id = NULL, reviewer_name = ''")
+        await self.reporter.catch_up()
+        await self.reporter.catch_up()
+        self.assertEqual(len(self.log.entries), 2)
+        self.assertIsNone(next(iter(self.log.entries.values()))["embed"].footer.text)
 
     # The review committee
 

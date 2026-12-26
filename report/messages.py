@@ -148,6 +148,10 @@ def summary_text(report: Report) -> str:
     return "See the post." if report.ready else "Still being written."
 
 
+def reviewed_by_text(name: str) -> str:
+    return f"Reviewed by {name}"
+
+
 def report_embed(
     kind: str,
     details: str,
@@ -161,7 +165,7 @@ def report_embed(
     if status in RESULTS:
         embed.add_field(name=f"{RESULTS[status][kind]}.", value=note or "Thanks for the report!")
         if reviewer:  # older results don't have one
-            embed.set_footer(text=f"Reviewed by {reviewer}")
+            embed.set_footer(text=reviewed_by_text(reviewer))
     elif needs_ready_button(kind):
         embed.set_footer(text=READY if ready else "Still being written")
     return embed
@@ -176,15 +180,27 @@ def result_text(reporter_id: int, kind: str, status: str, note: str) -> str:
     return text
 
 
-def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed]:
-    """A report's entry in the to-do channel."""
+def entry_text(post: Post, report: Report, guild_id: int) -> str:
+    """The first line of a to-do or log entry, which links to the report."""
     link = f"https://discord.com/channels/{guild_id}/{post.thread_id}/{report.message_id}"
     name = discord.utils.escape_markdown(report.reporter_name)
-    text = f"**[{post.book} {post.exercise}]({link})**: {KINDS[report.kind][0]} from {name}"
+    return f"**[{post.book} {post.exercise}]({link})**: {KINDS[report.kind][0]} from {name}"
+
+
+def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed]:
+    """A report's entry in the to-do channel."""
     embed = discord.Embed(description=summary_text(report))
     if not report.ready:
         embed.set_footer(text="Not marked ready, but it's been a day")
-    return text, embed
+    return entry_text(post, report, guild_id), embed
+
+
+def log_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed]:
+    """A finished report's entry in the log channel."""
+    embed = discord.Embed(title=status_text(report), description=report.note or None)
+    if report.reviewer_name:  # older results don't have one
+        embed.set_footer(text=reviewed_by_text(report.reviewer_name))
+    return entry_text(post, report, guild_id), embed
 
 
 def own_embed(details: str) -> discord.Embed:

@@ -24,6 +24,7 @@ class Config:
     review_role: int
     forum: str
     todo: str
+    log: str
     books: list[Book]
 
     def book(self, tag: str) -> Book:
@@ -38,7 +39,13 @@ def load_config(path: Path = ROOT / "config.toml") -> Config:
         if not book.tag or book.numbering not in NUMBERINGS:
             sys.exit(f"Invalid book configuration: {book}")
     return Config(
-        raw["guild_id"], raw["owner_id"], raw["review_role"], raw["forum"], raw["todo"], books
+        raw["guild_id"],
+        raw["owner_id"],
+        raw["review_role"],
+        raw["forum"],
+        raw["todo"],
+        raw["log"],
+        books,
     )
 
 

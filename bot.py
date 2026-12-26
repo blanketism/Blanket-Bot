@@ -89,8 +89,12 @@ class ErrataBot(discord.Client):
         role = self.config.review_role
         if role and guild.get_role(role) is None:
             found.append(f"The server has no role with the id {role} (review_role in config.toml).")
-        if not any(c.name.lower() == self.config.todo.lower() for c in guild.text_channels):
-            found.append(f"No text channel named #{self.config.todo} that the bot can see.")
+        channels = {c.name.lower() for c in guild.text_channels}
+        found += [
+            f"No text channel named #{name} that the bot can see."
+            for name in (self.config.todo, self.config.log)
+            if name.lower() not in channels
+        ]
         try:
             forum = self.reporter.forum(guild)
         except RuntimeError as e:

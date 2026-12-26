@@ -10,6 +10,9 @@ forum = "errata"
 # A channel listing the reports that still need an answer.
 todo = "errata-todo"
 
+# A channel listing the finished reports and their results.
+log = "errata-log"
+
 [[books]]
 tag = "Axler"
 numbering = "1B3"

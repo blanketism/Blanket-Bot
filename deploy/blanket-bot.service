@@ -1,0 +1,17 @@
+[Unit]
+Description=Blanket Bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=blanketbot
+WorkingDirectory=/opt/blanket-bot
+ExecStart=/opt/blanket-bot/.venv/bin/python bot.py
+Environment=PYTHONUNBUFFERED=1
+# Same as Ctrl+C, so the bot disconnects and closes the database properly.
+KillSignal=SIGINT
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

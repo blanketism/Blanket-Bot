@@ -79,6 +79,8 @@ RESULTS = {
         "alternative": "Not added to the manual",
     },
 }
+# The same colors as Discord's green and red buttons.
+RESULT_COLORS = {"accepted": 0x248046, "rejected": 0xDA373C}
 SHOWN_REPORTS = 5  # keeps the private reply short
 
 
@@ -161,7 +163,9 @@ def report_embed(
     reviewer: str = "",
     ready: bool = True,
 ) -> discord.Embed:
-    embed = discord.Embed(title=KINDS[kind][0], description=details or None)
+    embed = discord.Embed(
+        title=KINDS[kind][0], description=details or None, color=RESULT_COLORS.get(status)
+    )
     if status in RESULTS:
         embed.add_field(name=f"{RESULTS[status][kind]}.", value=note or "Thanks for the report!")
         if reviewer:  # older results don't have one
@@ -187,8 +191,10 @@ def entry_text(post: Post, report: Report, guild_id: int) -> str:
     return f"**[{post.book} {post.exercise}]({link})**: {KINDS[report.kind][0]} from {name}"
 
 
-def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed]:
-    """A report's entry in the to-do channel."""
+def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed | None]:
+    """A report's entry in the to-do channel. Without a summary, it's only a line of text."""
+    if report.ready and not report.details:
+        return entry_text(post, report, guild_id), None
     embed = discord.Embed(description=summary_text(report))
     if not report.ready:
         embed.set_footer(text="Not marked ready, but it's been a day")
@@ -197,7 +203,11 @@ def todo_message(post: Post, report: Report, guild_id: int) -> tuple[str, discor
 
 def log_message(post: Post, report: Report, guild_id: int) -> tuple[str, discord.Embed]:
     """A finished report's entry in the log channel."""
-    embed = discord.Embed(title=status_text(report), description=report.note or None)
+    embed = discord.Embed(
+        title=status_text(report),
+        description=report.note or None,
+        color=RESULT_COLORS.get(report.status),
+    )
     if report.reviewer_name:  # older results don't have one
         embed.set_footer(text=reviewed_by_text(report.reviewer_name))
     return entry_text(post, report, guild_id), embed

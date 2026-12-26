@@ -305,6 +305,9 @@ class Reporter:
     def todo_channel(self) -> discord.TextChannel | None:
         return self.find_channel(self.config.todo)
 
+    def log_channel(self) -> discord.TextChannel | None:
+        return self.find_channel(self.config.log)
+
     def report_view(self, report: Report) -> ReportView:
         """The buttons a report should have now."""
         channel, link = self.todo_channel(), None
@@ -334,7 +337,7 @@ class Reporter:
                 log.warning("Couldn't update the to-do entry of report %s: %s", report.id, e)
 
     async def update_log(self, changed: int | None) -> None:
-        channel = self.find_channel(self.config.log)
+        channel = self.log_channel()
         if channel is None:  # the bot warns about this at startup
             return
         for report in self.db.log_reports():
@@ -342,12 +345,17 @@ class Reporter:
             listed = report.log_id is not None
             if wanted == listed and report.id != changed:
                 continue
-            text, embed = log_message(self.db.post(report.post_id), report, channel.guild.id)
             try:
-                log_id = await self.sync_entry(channel, report.log_id, wanted, text, embed)
-                self.db.set_log(report.id, log_id)
+                await self.update_log_entry(channel, report, wanted)
             except Exception as e:
                 log.warning("Couldn't update the log entry of report %s: %s", report.id, e)
+
+    async def update_log_entry(
+        self, channel: discord.TextChannel, report: Report, wanted: bool
+    ) -> None:
+        text, embed = log_message(self.db.post(report.post_id), report, channel.guild.id)
+        log_id = await self.sync_entry(channel, report.log_id, wanted, text, embed)
+        self.db.set_log(report.id, log_id)
 
     async def sync_entry(
         self,
@@ -355,7 +363,7 @@ class Reporter:
         entry_id: int | None,
         wanted: bool,
         text: str,
-        embed: discord.Embed,
+        embed: discord.Embed | None,
         view: discord.ui.View | None = None,
     ) -> int | None:
         """Post, rewrite or delete an entry. Returns its id, or None if there isn't one now."""
@@ -370,9 +378,11 @@ class Reporter:
                 pass  # deleted by hand
         if not wanted:
             return None
-        mentions = discord.AllowedMentions.none()
         entry = await channel.send(
-            text, embed=embed, view=view or discord.utils.MISSING, allowed_mentions=mentions
+            text,
+            embed=embed or discord.utils.MISSING,
+            view=view or discord.utils.MISSING,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
         return entry.id
 

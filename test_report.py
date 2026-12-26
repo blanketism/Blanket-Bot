@@ -709,7 +709,36 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         await self.resolve(report, "accepted")
         self.assertEqual(self.forum.threads[0].sent, 0)
 
+    async def test_entry_without_a_summary_is_only_text(self):
+        await self.send("2C17", details="")
+        [entry] = self.todo.entries.values()
+        self.assertFalse(entry["embed"])
+        self.assertIsInstance(entry["view"], TodoView)
+
     # The log
+
+    async def test_colors_and_refresh(self):
+        def report_color():
+            embed = self.forum.threads[0].messages[report.message_id]["embed"]
+            return embed.color and embed.color.value
+
+        await self.send("2C17")
+        [report] = self.db.reports("Axler", "2C17")
+        for status, color in (("accepted", 0x248046), ("rejected", 0xDA373C)):
+            await self.resolve(self.db.report(report.id), status)
+            [log_id] = self.log.entries
+            self.assertEqual(self.log.entries[log_id]["embed"].color.value, color)
+            self.assertEqual(report_color(), color)
+        # Messages posted before a change of look are rewritten at startup.
+        self.log.entries[log_id] = {}
+        self.forum.threads[0].messages.clear()
+        await update_buttons(self.reporter)
+        self.assertEqual(self.log.entries[log_id]["embed"].color.value, 0xDA373C)
+        self.assertEqual(report_color(), 0xDA373C)
+        embed = self.forum.threads[0].messages[report.message_id]["embed"]
+        self.assertIn("Reviewed by", embed.footer.text)
+        await self.resolve(self.db.report(report.id), "open")
+        self.assertIsNone(report_color())
 
     async def test_log_follows_the_result(self):
         await self.send("2C17")

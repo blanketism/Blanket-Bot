@@ -12,7 +12,7 @@ from db import Report
 from exercise_ids import single_id
 from report import messages
 from report.inputs import REPLY_TIMEOUT, BaseForm, explain_failure, tell
-from report.messages import Draft, needs_ready_button, posted_text, unreadable_text
+from report.messages import Draft, needs_ready_button, posted_text, report_embed, unreadable_text
 from report.resolving import open_ready_form, open_resolve_form
 
 if TYPE_CHECKING:  # forum.py imports this file
@@ -20,8 +20,8 @@ if TYPE_CHECKING:  # forum.py imports this file
 
 log = logging.getLogger("errata")
 
-# Add 1 when the buttons on reports change, so update_buttons runs again.
-BUTTONS_VERSION = 4
+# Add 1 when the buttons or look of reports or entries change, so update_buttons runs again.
+BUTTONS_VERSION = 6
 
 
 def editable_fields(report: Report, user_id: int, *, is_reviewer: bool) -> set[str]:
@@ -204,7 +204,7 @@ class TodoView(discord.ui.View):
 
 
 async def update_buttons(reporter: Reporter) -> None:
-    """Give older reports and to-do entries the current buttons, until that has worked once."""
+    """Give older reports and entries their current look, until that has worked once."""
     if reporter.db.buttons_version() >= BUTTONS_VERSION:
         return
     failed = False
@@ -214,11 +214,22 @@ async def update_buttons(reporter: Reporter) -> None:
                 await reporter.change_message(
                     reporter.db.post(report.post_id),
                     report.message_id,
+                    embed=report_embed(
+                        report.kind,
+                        report.details,
+                        status=report.status,
+                        note=report.note,
+                        reviewer=report.reviewer_name,
+                        ready=report.ready,
+                    ),
                     view=reporter.report_view(report),
                 )
                 channel = reporter.todo_channel()
                 if channel is not None and report.todo_id is not None:
                     await reporter.update_entry(channel, report, report.status == "open")
+                channel = reporter.log_channel()
+                if channel is not None and report.log_id is not None:
+                    await reporter.update_log_entry(channel, report, report.status != "open")
             except discord.NotFound:
                 pass  # deleted by hand
             except Exception as e:

@@ -750,6 +750,18 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         saved = self.db.report(report.id)
         self.assertEqual((saved.reviewer_id, saved.reviewer_name), (None, ""))
 
+    async def test_reviewers_do_not_overwrite_each_other(self):
+        await self.send("2C17")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+        first, second = user(2, COMMITTEE), user(3, COMMITTEE)
+        forms = [await self.open_as(who, report) for who in (first, second)]
+        await self.submit_as(first, forms[0], report, "accepted")
+        late = await self.submit_as(second, forms[1], report, "rejected", "my note")
+        self.assertEqual(late.followup.send.call_args.kwargs["embed"].description, "my note")
+        saved = self.db.report(report.id)
+        self.assertEqual((saved.status, saved.reviewer_id), ("accepted", 2))
+        self.assertEqual(thread.sent, 1)
+
     async def test_committee_can_not_run_setup(self):
         channel = MagicMock(spec=discord.TextChannel)
         channel.send = AsyncMock()

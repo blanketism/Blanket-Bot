@@ -40,6 +40,7 @@ ONLY_REPORTER_EDITS = "Only the person who reported this can edit it."
 ONLY_REPORTER_READY = "Only the person who reported this can mark it ready."
 NOT_FOUND = "I can't find this report anymore. Please tell blanket."
 GONE = "I can't find this report anymore."
+CHANGED_MEANWHILE = "Someone else just changed the result, so yours wasn't saved."
 DELETED_MEANWHILE = "This report was deleted, so nothing was changed."
 
 # Replies

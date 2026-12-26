@@ -35,6 +35,7 @@ class ResolveForm(discord.ui.Modal):
         super().__init__(title=messages.RESOLVE_TITLE)
         self.reporter = reporter
         self.report_id = report.id
+        self.old_result = (report.status, report.note)
         options = [
             discord.SelectOption(
                 label=messages.RESULT_LABELS[status],
@@ -74,6 +75,9 @@ class ResolveForm(discord.ui.Modal):
             report = self.reporter.db.report(self.report_id)  # it may have changed
             if report is None or report.status == "deleted":
                 await tell(interaction, messages.DELETED_MEANWHILE)
+                return
+            if (report.status, report.note) != self.old_result:
+                await tell(interaction, messages.CHANGED_MEANWHILE, note)
                 return
             await self.reporter.resolve(report, status, note, interaction.user)
 

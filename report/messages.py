@@ -148,11 +148,19 @@ def summary_text(report: Report) -> str:
 
 
 def report_embed(
-    kind: str, details: str, *, status: str = "open", note: str = "", ready: bool = True
+    kind: str,
+    details: str,
+    *,
+    status: str = "open",
+    note: str = "",
+    reviewer: str = "",
+    ready: bool = True,
 ) -> discord.Embed:
     embed = discord.Embed(title=KINDS[kind][0], description=details or None)
     if status in RESULTS:
         embed.add_field(name=f"{RESULTS[status][kind]}.", value=note or "Thanks for the report!")
+        if reviewer:  # older results don't have one
+            embed.set_footer(text=f"Reviewed by {reviewer}")
     elif needs_ready_button(kind):
         embed.set_footer(text=READY if ready else "Still being written")
     return embed

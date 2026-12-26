@@ -110,7 +110,12 @@ class Reporter:
         post = self.db.post(report.post_id)
         ready = ready_after_edit(report, draft.kind, editor_id)
         embed = report_embed(
-            draft.kind, draft.details, status=report.status, note=report.note, ready=ready
+            draft.kind,
+            draft.details,
+            status=report.status,
+            note=report.note,
+            reviewer=report.reviewer_name,
+            ready=ready,
         )
         changed = dataclasses.replace(report, ready=ready)
         if report.ready and not ready:
@@ -157,11 +162,12 @@ class Reporter:
         self, report: Report, status: str, note: str, reviewer: discord.abc.User
     ) -> None:
         """Accept, reject or reopen a report."""
+        reviewer_id, name = (None, "") if status == "open" else (reviewer.id, reviewer.display_name)
         post = self.db.post(report.post_id)
-        embed = report_embed(report.kind, report.details, status=status, note=note)
+        embed = report_embed(report.kind, report.details, status=status, note=note, reviewer=name)
         view = self.report_view(dataclasses.replace(report, status=status, ready=True))
         await self.change_message(post, report.message_id, embed=embed, view=view)
-        self.db.set_result(report.id, status, note)
+        self.db.set_result(report.id, status, note, reviewer_id, name)
         # No ping for a new note, or about the reviewer's own report.
         if status not in ("open", report.status) and report.reporter_id != reviewer.id:
             await self.notify(post, report, status, note)

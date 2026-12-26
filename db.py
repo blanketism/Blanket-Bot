@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS reports (
     created_at    TEXT NOT NULL,
     note          TEXT NOT NULL DEFAULT '',                 -- the reviewer's note
     ready         INTEGER NOT NULL DEFAULT 1,               -- 0 while it's still being written
-    todo_id       INTEGER                                   -- its message in the to-do channel
+    todo_id       INTEGER,                                  -- its message in the to-do channel
+    reviewer_id   INTEGER,                                  -- who gave the result
+    reviewer_name TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS edits (
     id           INTEGER PRIMARY KEY,
@@ -44,6 +46,8 @@ NEW_COLUMNS = {
     "note": "TEXT NOT NULL DEFAULT ''",
     "ready": "INTEGER NOT NULL DEFAULT 1",
     "todo_id": "INTEGER",
+    "reviewer_id": "INTEGER",
+    "reviewer_name": "TEXT NOT NULL DEFAULT ''",
 }
 
 
@@ -69,6 +73,8 @@ class Report:
     note: str
     ready: bool  # 0 or 1 in the database
     todo_id: int | None
+    reviewer_id: int | None
+    reviewer_name: str
 
 
 def now() -> str:
@@ -202,12 +208,20 @@ class Database:
                 (kind, details, report_id),
             )
 
-    def set_result(self, report_id: int, status: str, note: str) -> None:
+    def set_result(
+        self,
+        report_id: int,
+        status: str,
+        note: str,
+        reviewer_id: int | None,
+        reviewer_name: str,
+    ) -> None:
         """Accept, reject or reopen a report. This also marks it ready."""
         with self.conn:
             self.conn.execute(
-                "UPDATE reports SET status = ?, note = ?, ready = 1 WHERE id = ?",
-                (status, note, report_id),
+                "UPDATE reports SET status = ?, note = ?, ready = 1, reviewer_id = ?,"
+                " reviewer_name = ? WHERE id = ?",
+                (status, note, reviewer_id, reviewer_name, report_id),
             )
 
     def set_ready(self, report_id: int, ready: bool = True) -> None:

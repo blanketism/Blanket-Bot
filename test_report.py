@@ -732,8 +732,23 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
             form = await self.open_as(member, report)
             await self.submit_as(member, form, report, "accepted")
             saved = self.db.report(report.id)
-            self.assertEqual(saved.status, "accepted")
+            self.assertEqual((saved.status, saved.reviewer_id), ("accepted", 2))
+            embed = thread.messages[report.message_id]["embed"]
+            self.assertEqual(embed.footer.text, "Reviewed by user2")
         self.assertEqual(thread.sent, 2)  # the second report, and one ping to the first reporter
+
+    async def test_reviewer_is_kept_by_edits_and_cleared_by_reopening(self):
+        await self.send("2C17")
+        [thread], [report] = self.forum.threads, self.db.reports("Axler", "2C17")
+        owner = self.reporter.config.owner_id
+        await self.resolve(report, "accepted")
+        form = (await self.press_edit(report, owner)).response.send_modal.call_args.args[0]
+        await self.submit_edit(form, report, owner, "logic", "")
+        embed = thread.messages[report.message_id]["embed"]
+        self.assertEqual(embed.footer.text, f"Reviewed by user{owner}")
+        await self.resolve(self.db.report(report.id), "open")
+        saved = self.db.report(report.id)
+        self.assertEqual((saved.reviewer_id, saved.reviewer_name), (None, ""))
 
     async def test_committee_can_not_run_setup(self):
         channel = MagicMock(spec=discord.TextChannel)

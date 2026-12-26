@@ -21,7 +21,7 @@ if TYPE_CHECKING:  # forum.py imports this file
 log = logging.getLogger("errata")
 
 # Add 1 when the buttons on reports change, so update_buttons runs again.
-BUTTONS_VERSION = 3
+BUTTONS_VERSION = 4
 
 
 def editable_fields(report: Report, user_id: int, *, is_reviewer: bool) -> set[str]:
@@ -146,6 +146,7 @@ class ReportView(discord.ui.View):
         if finished:
             self.remove_item(self.edit)
             self.resolve.label = messages.CHANGE_RESULT
+            self.resolve.style = discord.ButtonStyle.secondary
         elif todo_link is not None:
             self.add_item(discord.ui.Button(label=messages.TODO, url=todo_link))
 
@@ -155,7 +156,7 @@ class ReportView(discord.ui.View):
 
     # Don't change any custom_id: buttons already posted use them.
     @discord.ui.button(
-        label=messages.READY, style=discord.ButtonStyle.success, custom_id="errata:ready"
+        label=messages.READY, style=discord.ButtonStyle.primary, custom_id="errata:ready"
     )
     async def mark_ready(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await open_ready_form(self.reporter, interaction, self.find_report(interaction))
@@ -167,7 +168,7 @@ class ReportView(discord.ui.View):
         await open_edit_form(self.reporter, interaction, self.find_report(interaction))
 
     @discord.ui.button(
-        label=messages.RESOLVE, style=discord.ButtonStyle.secondary, custom_id="errata:resolve"
+        label=messages.RESOLVE, style=discord.ButtonStyle.success, custom_id="errata:resolve"
     )
     async def resolve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await open_resolve_form(self.reporter, interaction, self.find_report(interaction))
@@ -188,7 +189,7 @@ class TodoView(discord.ui.View):
     # Don't change custom_id: entries already posted use it.
     @discord.ui.button(
         label=messages.RESOLVE,
-        style=discord.ButtonStyle.secondary,
+        style=discord.ButtonStyle.success,
         custom_id="errata:todo:resolve",
     )
     async def resolve(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

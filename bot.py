@@ -3,8 +3,11 @@ Remember to put DISCORD_TOKEN=... in .env, then run python bot.py.
 Run /setup once in the channel where the "Report Error" button should be posted.
 """
 
+import datetime as dt
+import io
 import logging
 import sys
+import time
 
 import discord
 from discord import app_commands
@@ -32,6 +35,7 @@ class ErrataBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(setup)
         self.started = False
+        self.last_backup = ROOT / "last_backup.db"
 
     async def setup_hook(self) -> None:
         self.add_view(PanelView(self.reporter))
@@ -54,11 +58,30 @@ class ErrataBot(discord.Client):
         self.reporter.guild = guild
         await update_buttons(self.reporter)
         self.catch_up.start()
+        self.back_up.start()
         log.info("Ready as %s in %s", self.user, guild.name)
 
     @tasks.loop(minutes=10)
     async def catch_up(self) -> None:
         await self.reporter.catch_up()
+
+    @tasks.loop(hours=1)
+    async def back_up(self) -> None:
+        """Send blanket a copy of the database, at most once a day and only if it changed."""
+        # The last copy sent is kept in a file, so a restart doesn't send it again.
+        last = self.last_backup
+        if last.exists() and time.time() - last.stat().st_mtime < 24 * 60 * 60:
+            return
+        copy = self.reporter.db.copy()
+        if last.exists() and last.read_bytes() == copy:
+            return
+        name = f"errata-{dt.date.today()}.db"
+        try:
+            owner = await self.fetch_user(self.config.owner_id)
+            await owner.send(messages.BACKUP, file=discord.File(io.BytesIO(copy), name))
+            last.write_bytes(copy)
+        except (discord.DiscordException, OSError):  # an error would stop the loop
+            log.exception("Couldn't send the backup. Trying again in an hour.")
 
     # These only arrive while the bot is running. If it misses a deleted post, save_post in db.py
     # catches up when the exercise is next reported.

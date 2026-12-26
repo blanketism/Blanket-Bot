@@ -2,6 +2,7 @@
 
 import datetime as dt
 import logging
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -1141,6 +1142,51 @@ class FlowTest(unittest.IsolatedAsyncioTestCase):
         messages.clear()
         await update_buttons(self.reporter)
         self.assertEqual(messages, {})
+
+    async def test_backup_is_sent_daily_if_something_changed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            client = bot.ErrataBot(load_config(), self.db)
+            client.last_backup = last = Path(folder) / "last_backup.db"
+            sent = []
+
+            async def send(content, file):
+                sent.append(file.fp.read())
+
+            client.fetch_user = AsyncMock(return_value=NS(send=send))
+
+            def a_day_passes():
+                os.utime(last, (0, 0))
+
+            await client.back_up()
+            await self.send("2C17")
+            await client.back_up()  # changed, but it hasn't been a day
+            self.assertEqual(len(sent), 1)
+            a_day_passes()
+            await client.back_up()
+            a_day_passes()
+            await client.back_up()  # nothing changed
+            self.assertEqual(len(sent), 2)
+            client.fetch_user.assert_called_with(client.config.owner_id)
+
+            path = Path(folder) / "restored.db"
+            path.write_bytes(sent[-1])
+            restored = Database(path)
+            self.assertEqual(restored.all_reports(), self.db.all_reports())
+            self.assertEqual(len(restored.all_reports()), 1)
+            restored.close()
+
+    async def test_failed_backup_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            client = bot.ErrataBot(load_config(), self.db)
+            client.last_backup = Path(folder) / "last_backup.db"
+            refused = discord.Forbidden(NS(status=403, reason="no"), "DMs are closed")
+            send = AsyncMock(side_effect=refused)
+            client.fetch_user = AsyncMock(return_value=NS(send=send))
+            await client.back_up()
+            self.assertFalse(client.last_backup.exists())
+            send.side_effect = None
+            await client.back_up()
+            self.assertTrue(client.last_backup.exists())
 
     async def test_old_database_is_upgraded(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -60,6 +60,9 @@ BUTTON_FAILED = "that may not have worked"
 SETUP_HELP = f"Post the {REPORT} button in this channel"
 NOT_TEXT_CHANNEL = "Error: the button can only be posted in a text channel."
 
+# The daily backup, sent privately to blanket
+BACKUP = "Here's a backup of the reports. It has people's names in it, so keep it private."
+
 # What people can report: name and explanation
 KINDS = {
     "typo": ("Typos/Stylistic", "e.g. spelling or formatting"),

@@ -98,6 +98,10 @@ class Database:
     def close(self) -> None:
         self.conn.close()
 
+    def copy(self) -> bytes:
+        """The whole database, as the contents of a .db file."""
+        return self.conn.serialize()
+
     def thread_id(self, book: str, exercise: str) -> int | None:
         row = self.conn.execute(
             "SELECT thread_id FROM posts WHERE book = ? AND exercise = ?", (book, exercise)
